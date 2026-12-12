@@ -542,8 +542,7 @@
     }
     container.style.setProperty('--card-gaps', Math.max(1, last.cards.length - 1));
     const { wildRank } = last.combo;
-    const cards = wildRank ? sortHand([...last.cards], 'rank', wildRank) : last.cards;
-    for (const card of cards) container.append(cardElement(card, { mini: true, wildRank }));
+    for (const card of last.cards) container.append(cardElement(card, { mini: true, wildRank }));
   }
 
   function previewHand(hand, selectedCards, wildRank) {
@@ -969,6 +968,36 @@
   }
 
   const FARMER_GAP_MS = 1000;
+  const CARD_PLAY_MS = 1000;
+
+  function playCardOrigins(index, cards) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+    if (index !== 0) {
+      const backs = elements.players[index].hand.children;
+      return cards.map((_, i) => backs[Math.min(i, backs.length - 1)]?.getBoundingClientRect());
+    }
+    const hand = Array.from(elements['human-hand'].children);
+    return cards.map(card => hand.find(node => node.dataset.cardId === card.id)?.getBoundingClientRect());
+  }
+
+  function animateCardPlay(index, origins) {
+    if (!origins) return;
+    const nodes = Array.from(elements.players[index].lastPlay.children);
+    const targets = nodes.map(node => node.getBoundingClientRect());
+    nodes.forEach((node, i) => {
+      const start = origins[i], end = targets[i];
+      if (!start || !node.animate) return;
+      const x = start.left - end.left + (start.width - end.width) / 2;
+      const y = start.top - end.top + (start.height - end.height) / 2;
+      const delay = Math.min(35, 150 / nodes.length) * i;
+      node.animate([
+        { transform: `translate(${x}px, ${y}px) scale(${start.width / end.width}) rotateY(${index === 0 ? 0 : 85}deg)`, zIndex: 2 },
+        { transform: `translate(${x * .45}px, ${y * .45 - 26}px) scale(1.4)`, offset: .4, zIndex: 2 },
+        { transform: 'translateY(-3px) scale(1.08)', boxShadow: '0 0 16px 3px #ffd47e', offset: .74, zIndex: 2 },
+        { transform: 'none', zIndex: 2 }
+      ], { duration: CARD_PLAY_MS - delay, delay, fill: 'backwards', easing: 'ease-in-out' });
+    });
+  }
 
   function updatePlayButtons() {
     const ready = game.phase === 'playing' && game.current === 0 && performance.now() >= game.actionReadyAt;
@@ -1002,7 +1031,10 @@
     for (const id of ids) game.playedIds.add(id);
     player.plays++;
     game.lastPlays = game.lastPlays.map(last => last?.passed ? null : last);
-    game.lastPlays[playerIndex] = { cards: [...cards], combo };
+    const played = wildRank ? sortHand([...cards], 'rank', wildRank) : [...cards];
+    const showPlay = playerIndex !== 0 || playerIndex === game.landlord;
+    const origins = showPlay ? playCardOrigins(playerIndex, played) : null;
+    game.lastPlays[playerIndex] = { cards: played, combo };
     game.lead = { player: playerIndex, combo };
     const bomb = BOMB_RULES[combo.type];
     if (bomb) {
@@ -1021,11 +1053,13 @@
     }
     if (player.hand.length === 0) {
       endGame(playerIndex);
-      return true;
+    } else {
+      advanceTurn(playerIndex);
+      if (showPlay) game.actionReadyAt = performance.now() + CARD_PLAY_MS;
+      render();
     }
-    advanceTurn(playerIndex);
-    render();
-    scheduleAI();
+    animateCardPlay(playerIndex, origins);
+    if (game.phase === 'playing') scheduleAI();
     return true;
   }
 
@@ -1552,7 +1586,7 @@
     window.clearTimeout(aiTimer);
     if (!game || game.phase === 'over') return;
     if (game.current === 0) {
-      // Allow selection and hints while the previous farmer's play is visible.
+      // Allow selection and hints while the previous play is visible.
       const remaining = game.actionReadyAt - performance.now();
       if (remaining > 0) aiTimer = window.setTimeout(scheduleAI, Math.ceil(remaining));
       else updatePlayButtons();

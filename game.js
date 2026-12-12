@@ -1132,6 +1132,23 @@
     return options.filter((_, index) => immediateLosses[index] === fewestLosses);
   }
 
+  function landlordOptions(options, counts, landlord, lead) {
+    if (!counts.some((count, seat) => seat !== landlord && count === 1)) return options;
+    if (lead && lead.combo.type !== 'single') return options;
+
+    // Both farmers get a chance to go out, even if the first one passes.
+    const singles = options.filter(move => move?.combo.type === 'single');
+    const highest = Math.max(...singles.map(move => move.combo.main));
+    if (lead) {
+      if (!singles.length) return options;
+      return options.filter(move => move && (bombStrength(move.combo) || move.combo.main === highest));
+    }
+
+    // A big joker is safe even when a multi-card lead is available.
+    const safe = options.filter(move => move.combo.type !== 'single' || move.combo.main === 17);
+    return safe.length ? safe : singles.filter(move => move.combo.main === highest);
+  }
+
   function farmerOptions(options, counts, index, lead, landlord, samples) {
     const guard = nextPlayer(index) === landlord;
     const teammateLeading = lead && lead.player !== landlord;
@@ -1254,7 +1271,9 @@
       if (options.some(candidate => candidate.cards.length === counts[current])) return Number((current === landlord) === (observer === landlord));
       const replies = computerOptions(hands[current], options, counts, current, lead, landlord);
       if (lead) replies.push(null);
-      const choices = current === landlord ? replies : farmerOptions(replies, counts, current, lead, landlord, [hands]);
+      const choices = current === landlord
+        ? landlordOptions(replies, counts, landlord, lead)
+        : farmerOptions(replies, counts, current, lead, landlord, [hands]);
       move = rankComputerMoves(choices, counts, current, lead, landlord)[0].move;
     }
     return .5;
@@ -1332,7 +1351,9 @@
     if (options.length === 1) return options[0];
 
     const samples = sampleHiddenHands(playerIndex, budget === SEARCH_MS ? 32 : 12);
-    if (playerIndex !== game.landlord) {
+    if (playerIndex === game.landlord) {
+      options = landlordOptions(options, counts, game.landlord, lead);
+    } else {
       options = farmerOptions(options, counts, playerIndex, lead, game.landlord, samples.hands);
     }
     if (options.length === 1) return options[0];

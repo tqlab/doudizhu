@@ -1341,6 +1341,34 @@
     return { hands: samples.filter(hands => !hands.some(hand => wouldStrandWild(hand, []))), exact: false };
   }
 
+  function twoBombFinish(hand, options, counts, index, lead, landlord) {
+    if (![6, 8, 10].includes(hand.length)) return null;
+    if (lead && index !== landlord && lead.player !== landlord) return null;
+    const ranks = new Uint8Array(18);
+    for (const card of hand) ranks[card.rank]++;
+    const rocket = ranks[16] && ranks[17];
+    const fours = ranks.filter(n => n === 4).length;
+    const spare = hand.length - fours * 4 - rocket * 2;
+    if (fours + rocket !== 2 || spare > 2) return null;
+    const opponents = counts.filter((_, seat) => (seat === landlord) !== (index === landlord));
+
+    // Lead the spare pair before either bomb. Otherwise a rocket followed
+    // by four-with-two spends the four without earning its multiplier.
+    if (spare === 2) {
+      if (opponents.some(n => n <= 5)) return null;
+      return options.find(move => move.combo.type === 'pair' && ranks[move.combo.main] === 2) ?? null;
+    }
+
+    // A four-card opponent could go out by countering the smaller bomb.
+    const strongestFirst = opponents.includes(4);
+    let first = null;
+    for (const move of options) {
+      if (!bombStrength(move.combo)) continue;
+      if (!first || (strongestFirst ? beats(move.combo, first.combo) : beats(first.combo, move.combo))) first = move;
+    }
+    return first;
+  }
+
   function estimateOutcome(sample, observer, firstMove, startingLead, landlord, candidatesFor, deadline) {
     const hands = [...sample];
     let jokersLeft = hands.reduce((n, hand) => n + hand.filter(card => card.joker).length, 0);
@@ -1364,6 +1392,8 @@
       if (!options.length && !lead) break;
       const counts = hands.map(hand => hand.length);
       if (options.some(candidate => candidate.cards.length === counts[current])) return Number((current === landlord) === (observer === landlord));
+      move = twoBombFinish(hands[current], options, counts, current, lead, landlord);
+      if (move) continue;
       const replies = computerOptions(hands[current], options, counts, current, lead, landlord, jokersLeft === 0);
       if (lead) replies.push(null);
       const choices = current === landlord
@@ -1459,6 +1489,8 @@
     const winner = options.find(candidate => candidate.cards.length === hand.length);
     if (winner) return winner;
     const counts = game.players.map(player => player.hand.length);
+    const finish = twoBombFinish(hand, options, counts, playerIndex, lead, game.landlord);
+    if (finish) return finish;
     const jokersOut = game.playedIds.has('joker-small') && game.playedIds.has('joker-big');
     options = computerOptions(hand, options, counts, playerIndex, lead, game.landlord, jokersOut);
     if (lead) options.push(null);

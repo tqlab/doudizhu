@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0b1119">
+  <title>三人牌局</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <main class="game-table" id="game-table">
+      <div class="table-texture" aria-hidden="true"></div>
+      <div class="table-header">
+        <section class="round-info" aria-live="polite">
+          <div class="round-metrics">
+            <span id="round-label">叫地主</span>
+            <span class="multiplier"><span id="multiplier-label">当前倍数</span> <strong id="multiplier">×1</strong></span>
+            <span id="round-stake">底分 10</span>
+          </div>
+          <span class="multiplier-event" id="multiplier-event"></span>
+        </section>
+        <section class="bottom-cards" aria-label="地主底牌">
+          <div class="section-caption">
+            <span>地主底牌</span>
+            <strong id="landlord-caller" class="landlord-caller" role="status"></strong>
+          </div>
+          <div id="bottom-cards" class="mini-cards"></div>
+        </section>
+      </div>
+
+      <section class="player opponent opponent-left" id="player-1">
+        <div class="player-card">
+          <div class="avatar avatar-blue" aria-hidden="true">
+            <span class="avatar-initial">林</span>
+            <span class="landlord-portrait"><span class="landlord-face"></span></span>
+          </div>
+          <div class="player-meta">
+            <strong>林小七</strong>
+            <span>剩余 <b id="count-1">17</b> 张</span>
+            <span class="player-score">积分 <b id="score-1">1,000</b></span>
+          </div>
+          <span class="role-badge" id="role-1"></span>
+          <div class="auction-marks" id="auction-marks-1"></div>
+        </div>
+        <span class="double-choice" id="double-choice-1"></span>
+        <div class="opponent-hand" id="hand-1" aria-label="林小七的手牌"></div>
+        <div class="last-play" id="last-play-1"></div>
+        <div class="speech" id="speech-1"></div>
+      </section>
+
+      <section class="player opponent opponent-right" id="player-2">
+        <div class="player-card">
+          <div class="avatar avatar-gold" aria-hidden="true">
+            <span class="avatar-initial">陈</span>
+            <span class="landlord-portrait"><span class="landlord-face"></span></span>
+          </div>
+          <div class="player-meta">
+            <strong>陈阿宝</strong>
+            <span>剩余 <b id="count-2">17</b> 张</span>
+            <span class="player-score">积分 <b id="score-2">1,000</b></span>
+          </div>
+          <span class="role-badge" id="role-2"></span>
+          <div class="auction-marks" id="auction-marks-2"></div>
+        </div>
+        <span class="double-choice" id="double-choice-2"></span>
+        <div class="opponent-hand" id="hand-2" aria-label="陈阿宝的手牌"></div>
+        <div class="last-play" id="last-play-2"></div>
+        <div class="speech" id="speech-2"></div>
+      </section>
+
+      <div class="center-status">
+        <div class="status-icon" id="status-icon" aria-hidden="true">♠</div>
+        <div class="status-heading">
+          <strong id="status-title" role="status">准备开局</strong>
+          <span id="turn-countdown" class="turn-countdown hidden" role="timer" aria-label="本轮剩余秒数"></span>
+        </div>
+        <span id="status-detail" class="status-detail">点击“开始”发牌</span>
+      </div>
+
+      <section class="player human" id="player-0">
+        <div class="human-info">
+          <div class="player-card">
+            <div class="my-avatar">
+              <div class="avatar avatar-red" aria-hidden="true">
+                <span class="avatar-initial">我</span>
+                <span class="landlord-portrait"><span class="landlord-face"></span></span>
+              </div>
+              <div class="score-chip" role="status"><span>累计积分</span><strong id="score">1,000</strong></div>
+            </div>
+            <div class="player-meta">
+              <strong>我的手牌</strong><span>剩余 <b id="count-0">17</b> 张</span>
+              <div class="player-mark-row">
+                <div class="auction-marks" id="auction-marks-0"></div>
+                <span class="double-choice" id="double-choice-0"></span>
+              </div>
+            </div>
+            <span class="role-badge" id="role-0"></span>
+          </div>
+          <div class="last-play" id="last-play-0"></div>
+          <div class="speech" id="speech-0"></div>
+        </div>
+        <div id="human-hand" class="human-hand" aria-label="我的手牌"></div>
+      </section>
+
+      <section class="action-area" id="action-area" aria-label="操作区">
+        <div id="deal-actions" class="action-group hidden">
+          <button class="primary-button" id="start-deal">开始</button>
+        </div>
+        <div id="landlord-actions" class="action-group hidden">
+          <button class="secondary-button" id="decline-landlord">不叫</button>
+          <button class="primary-button" id="claim-landlord">叫地主</button>
+        </div>
+        <div id="play-actions" class="action-group hidden">
+          <button class="secondary-button" id="pass-button">不出</button>
+          <button class="secondary-button" id="hint-button">提示</button>
+          <button class="primary-button" id="play-button">出牌</button>
+        </div>
+      </section>
+
+      <section id="round-result" class="round-result hidden" aria-labelledby="result-title">
+        <div class="result-summary">
+          <div>
+            <h2 id="result-title" tabindex="-1">本局结算</h2>
+            <p id="result-detail"></p>
+          </div>
+          <div class="result-score">
+            <div><span>本局积分</span><strong id="result-score"></strong></div>
+            <div><span>累计积分</span><strong id="result-total"></strong></div>
+          </div>
+        </div>
+        <button class="primary-button" id="play-again-button">再来一局</button>
+        <section class="final-hands" aria-labelledby="final-hands-title">
+          <h3 id="final-hands-title">最后出牌与剩余手牌</h3>
+          <div id="final-hands"></div>
+        </section>
+      </section>
+    </main>
+
+    <footer class="game-footer">
+      <span><i class="wild-dot"></i> 额外 1 张任意牌，可当作 3 到 2 的任意点数</span>
+      <div class="footer-actions">
+        <button id="sort-button">按张数排序</button>
+        <button id="rules-button" aria-label="查看规则">规则</button>
+        <button id="new-game-button" aria-label="重新开局">重开</button>
+        <button id="reset-score-button" aria-label="清零所有玩家的累计积分">清零</button>
+      </div>
+    </footer>
+  </div>
+
+  <dialog id="rules-dialog" class="game-dialog rules-dialog">
+    <form method="dialog">
+      <div class="dialog-heading">
+        <h2>出牌规则</h2>
+        <button class="close-button" value="cancel" aria-label="关闭">×</button>
+      </div>
+      <div class="rules-content">
+        <h3>出牌与跟牌</h3>
+        <p>地主先出。跟牌可出同牌型、同张数且主体点数更大的牌，也可出炸弹或选择不出。两家连续不出，上一位出牌者重新领牌。</p>
+        <h3>普通牌型</h3>
+        <p>单张、对子、三张、三带一、四带二。四带二可带一对，不能同时带大小王。</p>
+        <p>顺子至少 5 张，连对至少 3 对，飞机至少 2 组连续三张。2 和大小王不能参与连牌主体。飞机可不带牌，也可每组带一张单牌。</p>
+        <h3>任意牌与炸弹</h3>
+        <p>任意牌可当作 3 到 2，不能代替大小王或单独出。留着任意牌时，至少要留一张普通牌搭配。</p>
+        <p>四张炸弹 ＜ 王炸 ＜ 五张炸弹（四张同点数的牌加任意牌）。</p>
+      </div>
+      <button class="primary-button full-width" value="cancel">知道了</button>
+    </form>
+  </dialog>
+
+  <dialog id="reset-score-dialog" class="game-dialog" aria-labelledby="reset-score-title">
+    <form method="dialog">
+      <div class="dialog-heading"><h2 id="reset-score-title">清零所有玩家的累计积分？</h2></div>
+      <p>三位玩家的积分都将从 0 重新累计，当前牌局可以继续。</p>
+      <div class="dialog-actions">
+        <button class="secondary-button" value="cancel" autofocus>取消</button>
+        <button class="primary-button" value="reset">确认清零</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="game.js"></script>
+</body>
+</html>

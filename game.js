@@ -589,22 +589,6 @@
     for (const card of last.cards) container.append(cardElement(card, { mini: true, wildRank }));
   }
 
-  function previewHand(hand, selectedCards, wildRank) {
-    if (!wildRank) return hand;
-    const straight = evaluatePlay(selectedCards, wildRank)?.type === 'straight';
-    const cards = sortHand([...hand], straight ? 'rank' : sortMode, wildRank);
-    // Place the wild immediately after the selected copies, not after unused ones.
-    const partners = selectedCards.filter(card => card.rank === wildRank);
-    if (partners.length) {
-      const wild = cards.find(card => card.wild);
-      const others = cards.filter(card => card !== wild && !partners.includes(card));
-      const start = cards.findIndex(card => card.rank === wildRank);
-      others.splice(start, 0, ...partners, wild);
-      return others;
-    }
-    return cards;
-  }
-
   function renderHumanHand() {
     lastHandClick = null;
     const hand = game.players[0].hand;
@@ -617,12 +601,8 @@
     const previous = game.lead && game.lead.player !== 0 ? game.lead.combo : null;
     const wildRank = selectedCards.length ? autoWildRank(selectedCards, previous, pendingWildRank, hand.length) : null;
     const humanTurn = game.phase === 'playing' && game.current === 0;
-    // Preview the assigned rank without changing the hand's original order.
-    const displayHand = previewHand(hand, selectedCards, wildRank);
-    let columns = Math.ceil(hand.length / 2);
-    if (wildRank && displayHand[columns]?.wild && selected.has(displayHand[columns - 1].id)) columns++;
-    container.style.setProperty('--mobile-hand-columns', columns - 1);
-    for (const card of displayHand) {
+    container.style.setProperty('--mobile-hand-columns', Math.ceil(hand.length / 2) - 1);
+    for (const card of hand) {
       const node = cardElement(card, { selectable: true, wildRank: card.wild ? wildRank : null });
       node.disabled = !humanTurn;
       const hitArea = document.createElement('span');

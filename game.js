@@ -1057,8 +1057,7 @@
     player.plays++;
     game.lastPlays = game.lastPlays.map(last => last?.passed ? null : last);
     const played = wildRank ? sortHand([...cards], 'rank', wildRank) : [...cards];
-    const showPlay = playerIndex !== 0 || playerIndex === game.landlord;
-    const origins = showPlay ? playCardOrigins(playerIndex, played) : null;
+    const origins = playCardOrigins(playerIndex, played);
     game.lastPlays[playerIndex] = { cards: played, combo };
     game.lead = { player: playerIndex, combo };
     const bomb = BOMB_RULES[combo.type];
@@ -1079,8 +1078,8 @@
       endGame(playerIndex);
     } else {
       advanceTurn(playerIndex);
-      if (combo.type === 'doubleBomb') game.actionReadyAt = performance.now() + HEAVY_BOMB_MS;
-      else if (showPlay) game.actionReadyAt = performance.now() + CARD_PLAY_MS;
+      const duration = combo.type === 'doubleBomb' ? HEAVY_BOMB_MS : CARD_PLAY_MS;
+      game.actionReadyAt = Math.max(game.actionReadyAt, performance.now() + duration);
       render();
     }
     if (bomb) showBombEffect(playerIndex, combo.type);

@@ -147,27 +147,20 @@
     return card.wild ? wildRank : card.rank;
   }
 
-  function compareCards(a, b, counts = null) {
-    if (counts) {
-      const aRank = a.wild ? 20 : a.rank;
-      const bRank = b.wild ? 20 : b.rank;
-      const countDifference = (counts[bRank] || 0) - (counts[aRank] || 0);
-      if (countDifference) return countDifference;
-    }
-    const aOrder = a.wild ? 20 : a.rank;
-    const bOrder = b.wild ? 20 : b.rank;
-    return bOrder - aOrder || String(a.suit).localeCompare(String(b.suit));
-  }
-
-  function sortHand(hand, mode = 'rank') {
+  function sortHand(hand, mode = 'rank', wildRank = 20) {
+    const rankOf = card => effectiveRank(card, wildRank);
     const counts = {};
     if (mode === 'count') {
       for (const card of hand) {
-        const rank = card.wild ? 20 : card.rank;
+        const rank = rankOf(card);
         counts[rank] = (counts[rank] || 0) + 1;
       }
     }
-    return hand.sort((a, b) => compareCards(a, b, mode === 'count' ? counts : null));
+    return hand.sort((a, b) => {
+      const first = rankOf(a), second = rankOf(b);
+      if (mode === 'count' && counts[first] !== counts[second]) return counts[second] - counts[first];
+      return second - first || Number(!!a.wild) - Number(!!b.wild) || String(a.suit).localeCompare(String(b.suit));
+    });
   }
 
   function isConsecutive(ranks) {
@@ -465,6 +458,23 @@
     elements['status-icon'].textContent = icon;
   }
 
+  const BOMB_EFFECT_MS = 1600;
+  let bombEffectUntil = 0;
+
+  function showBombEffect(playerIndex) {
+    const avatar = elements.players[playerIndex].root.querySelector('.avatar');
+    elements['game-table'].querySelector('.bomb-effect')?.remove();
+    const effect = document.createElement('span');
+    effect.className = 'bomb-effect';
+    effect.setAttribute('aria-hidden', 'true');
+    const sparks = document.createElement('span');
+    sparks.className = 'bomb-sparks';
+    effect.append(sparks);
+    avatar.append(effect);
+    bombEffectUntil = performance.now() + BOMB_EFFECT_MS;
+    window.setTimeout(() => effect.remove(), BOMB_EFFECT_MS);
+  }
+
   function showSpeech(playerIndex, text) {
     const view = elements.players[playerIndex];
     window.clearTimeout(view.speechTimer);
@@ -502,6 +512,8 @@
       node.append(emblem);
     }
     if (card.wild && wildRank) {
+      node.classList.add('assigned-wild');
+      rank.textContent = rankLabel(wildRank);
       const transformed = document.createElement('span');
       transformed.className = 'wild-transform';
       transformed.textContent = `当作 ${rankLabel(wildRank)}`;
@@ -529,7 +541,25 @@
       return;
     }
     container.style.setProperty('--card-gaps', Math.max(1, last.cards.length - 1));
-    for (const card of last.cards) container.append(cardElement(card, { mini: true, wildRank: last.combo.wildRank }));
+    const { wildRank } = last.combo;
+    const cards = wildRank ? sortHand([...last.cards], 'rank', wildRank) : last.cards;
+    for (const card of cards) container.append(cardElement(card, { mini: true, wildRank }));
+  }
+
+  function previewHand(hand, selectedCards, wildRank) {
+    if (!wildRank) return hand;
+    const straight = evaluatePlay(selectedCards, wildRank)?.type === 'straight';
+    const cards = sortHand([...hand], straight ? 'rank' : sortMode, wildRank);
+    // Place the wild immediately after the selected copies, not after unused ones.
+    const partners = selectedCards.filter(card => card.rank === wildRank);
+    if (partners.length) {
+      const wild = cards.find(card => card.wild);
+      const others = cards.filter(card => card !== wild && !partners.includes(card));
+      const start = cards.findIndex(card => card.rank === wildRank);
+      others.splice(start, 0, ...partners, wild);
+      return others;
+    }
+    return cards;
   }
 
   function renderHumanHand() {
@@ -539,13 +569,17 @@
     const focusedId = container.contains(document.activeElement) ? document.activeElement.dataset.cardId : null;
     container.replaceChildren();
     container.style.setProperty('--hand-gaps', Math.max(1, hand.length - 1));
-    container.style.setProperty('--mobile-hand-columns', Math.ceil(hand.length / 2) - 1);
     container.classList.toggle('many-cards', hand.length > 10);
     const selectedCards = hand.filter(card => selected.has(card.id));
     const previous = game.lead && game.lead.player !== 0 ? game.lead.combo : null;
     const wildRank = selectedCards.length ? autoWildRank(selectedCards, previous, pendingWildRank) : null;
     const humanTurn = game.phase === 'playing' && game.current === 0;
-    for (const card of hand) {
+    // Preview the assigned rank without changing the hand's original order.
+    const displayHand = previewHand(hand, selectedCards, wildRank);
+    let columns = Math.ceil(hand.length / 2);
+    if (wildRank && displayHand[columns]?.wild && selected.has(displayHand[columns - 1].id)) columns++;
+    container.style.setProperty('--mobile-hand-columns', columns - 1);
+    for (const card of displayHand) {
       const node = cardElement(card, { selectable: true, wildRank: card.wild ? wildRank : null });
       node.disabled = !humanTurn;
       const hitArea = document.createElement('span');
@@ -669,8 +703,7 @@
     elements['table-play-again'].classList.toggle('hidden', !game.reviewing);
     elements['show-result'].classList.toggle('hidden', !game.reviewing);
     elements['round-label'].classList.toggle('hidden', game.reviewing);
-    elements['pass-button'].disabled = !humanTurn || !game.lead || game.lead.player === 0;
-    elements['play-button'].disabled = !humanTurn || selected.size === 0;
+    updatePlayButtons();
     elements['hint-button'].disabled = !humanTurn;
     updateDefaultStatus();
     syncTurnClock();
@@ -735,12 +768,14 @@
   function newGame() {
     stopVictory();
     stopComputerSearch();
+    bombEffectUntil = 0;
     if (lastAnnouncement) {
       lastAnnouncement = null;
       window.speechSynthesis.cancel();
     }
     window.clearTimeout(aiTimer);
     for (const view of elements.players) {
+      view.root.querySelector('.bomb-effect')?.remove();
       window.clearTimeout(view.speechTimer);
       view.speech.classList.remove('visible');
     }
@@ -755,6 +790,7 @@
       landlord: null,
       lead: null,
       playedIds: new Set(),
+      actionReadyAt: 0,
       lastPlays: [null, null, null],
       robMultiplier: 1,
       bombMultiplier: 1,
@@ -932,6 +968,14 @@
     return estimateLandlordWinRate(hand, budget) >= threshold;
   }
 
+  const FARMER_GAP_MS = 1000;
+
+  function updatePlayButtons() {
+    const ready = game.phase === 'playing' && game.current === 0 && performance.now() >= game.actionReadyAt;
+    elements['pass-button'].disabled = !ready || !game.lead || game.lead.player === 0;
+    elements['play-button'].disabled = !ready || selected.size === 0;
+  }
+
   function advanceTurn(playerIndex) {
     const next = nextPlayer(playerIndex);
     if (game.lead && next === game.lead.player) {
@@ -940,6 +984,8 @@
       game.lastPlays[next] = null;
     }
     game.current = next;
+    game.actionReadyAt = playerIndex !== game.landlord && next !== game.landlord
+      ? performance.now() + FARMER_GAP_MS : 0;
   }
 
   function playCards(playerIndex, cards, wildRank = null) {
@@ -963,6 +1009,7 @@
       const name = playerIndex === 0 ? '你' : game.players[playerIndex].name;
       const before = playerMultiplier(0);
       game.bombMultiplier *= bomb.factor;
+      showBombEffect(playerIndex);
       game.multiplierEvent = `${name}打出${TYPE_LABELS[combo.type]}，×${before} → ×${playerMultiplier(0)}`;
     }
     showSpeech(playerIndex, `${comboLabel(combo)}${combo.wildRank ? ` · 当作 ${rankLabel(combo.wildRank)}` : ''}`);
@@ -995,6 +1042,8 @@
     return true;
   }
 
+  const LANDLORD_LONG_HAND = 8;
+
   function rankComputerMoves(options, counts, index, lead, landlord) {
     const next = nextPlayer(index);
     const farmer = index !== landlord;
@@ -1018,7 +1067,7 @@
         return score;
       }
       if (!bomb && counts[next] <= 2 && length === counts[next]) score -= (17 - main) * 1.6;
-      if (guard && !bomb && length <= 3) {
+      if (guard && counts[landlord] < LANDLORD_LONG_HAND && !bomb && length <= 3) {
         // Stop cheap replies, but keep twos and jokers when a king suffices.
         score -= Math.max(0, 13 - main) * 2;
         if (counts[landlord] <= 3) score += main;
@@ -1054,6 +1103,13 @@
     }
     if (!guard) return options;
 
+    // With time to spare, shed small cards before spending a bomb to take control.
+    // A bomb-only lead is still legal, and immediate wins were handled by the caller.
+    if (counts[landlord] >= LANDLORD_LONG_HAND) {
+      if (teammateLeading) return [null];
+      const quiet = options.filter(move => !move || !bombStrength(move.combo));
+      return quiet.length ? quiet : options;
+    }
     if (counts[landlord] <= 4) {
       options = limitImmediateExit(options, counts[index], lead, landlord, samples.map(hands => hands[landlord]));
     }
@@ -1333,6 +1389,13 @@
         chooseLandlord(index, choice);
         return;
       }
+      // Thinking and animations count toward the same minimum interval.
+      const bombReadyAt = choice && bombStrength(choice.combo) ? bombEffectUntil : 0;
+      const remaining = Math.max(game.actionReadyAt, bombReadyAt) - performance.now();
+      if (remaining > 0) {
+        aiTimer = window.setTimeout(() => finish(choice), Math.ceil(remaining));
+        return;
+      }
       if (choice) {
         const ids = new Set(choice.cards.map(card => card.id));
         if (playCards(index, hand.filter(card => ids.has(card.id)), choice.wildRank)) return;
@@ -1487,7 +1550,14 @@
 
   function scheduleAI() {
     window.clearTimeout(aiTimer);
-    if (!game || game.current === 0 || game.phase === 'over') return;
+    if (!game || game.phase === 'over') return;
+    if (game.current === 0) {
+      // Allow selection and hints while the previous farmer's play is visible.
+      const remaining = game.actionReadyAt - performance.now();
+      if (remaining > 0) aiTimer = window.setTimeout(scheduleAI, Math.ceil(remaining));
+      else updatePlayButtons();
+      return;
+    }
     if (game.phase === 'playing') {
       startComputerSearch(game.current);
       return;
@@ -1513,7 +1583,7 @@
   }
 
   function submitHumanPlay() {
-    if (!game || game.phase !== 'playing' || game.current !== 0) return;
+    if (!game || game.phase !== 'playing' || game.current !== 0 || performance.now() < game.actionReadyAt) return;
     const cards = game.players[0].hand.filter(card => selected.has(card.id));
     if (!cards.length) return;
     const previous = game.lead && game.lead.player !== 0 ? game.lead.combo : null;
@@ -1582,7 +1652,7 @@
     selected = new Set(hint.cards.map(card => card.id));
     pendingWildRank = hint.wildRank;
     renderHumanHand();
-    elements['play-button'].disabled = false;
+    updatePlayButtons();
     setStatus(`提示：${comboLabel(hint.combo)}`, hint.wildRank ? `任意牌当作 ${rankLabel(hint.wildRank)}，再次点击提示可换一手` : '再次点击提示可换一手', '✦');
   }
 
@@ -1637,7 +1707,7 @@
     hintOptions = [];
     hintIndex = 0;
     renderHumanHand();
-    elements['play-button'].disabled = selected.size === 0;
+    updatePlayButtons();
     if (!selected.size) {
       updateDefaultStatus();
       return;
@@ -1668,15 +1738,27 @@
       if (!card) return;
       const cards = Array.from(hand.children);
       const start = cards.indexOf(card);
-      drag = { pointer: event.pointerId, cards, start, end: start, adding: !selected.has(card.dataset.cardId) };
+      drag = {
+        pointer: event.pointerId, cards, start, end: start, adding: !selected.has(card.dataset.cardId),
+        x: event.clientX, y: event.clientY
+      };
       card.setPointerCapture(event.pointerId);
     });
 
     hand.addEventListener('pointermove', event => {
       if (drag?.pointer !== event.pointerId) return;
+      const tolerance = event.pointerType === 'touch' ? 7 : 5;
+      if (!suppressClick && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < tolerance) return;
       const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-card-id]');
       const end = drag.cards.indexOf(target);
       if (end < 0 || end === drag.end) return;
+      // Crossing a card edge by a few pixels should not extend the selection.
+      const from = drag.cards[drag.end].getBoundingClientRect();
+      const to = target.getBoundingClientRect();
+      const sameRow = Math.abs(from.top - to.top) < to.height / 2;
+      const x = event.clientX - (sameRow ? Math.sign(to.left - from.left) * tolerance : 0);
+      const y = event.clientY - (sameRow ? 0 : Math.sign(to.top - from.top) * tolerance);
+      if (!target.contains(document.elementFromPoint(x, y))) return;
       drag.end = end;
       suppressClick = true;
       lastHandClick = null;
@@ -1716,12 +1798,15 @@
       }
       const id = card.dataset.cardId;
       const now = performance.now();
-      const doubleClick = event.detail > 0 && lastHandClick?.id === id && now - lastHandClick.time < 400;
+      const doubleClick = event.detail > 0 && lastHandClick?.id === id &&
+        now - lastHandClick.time < 350 &&
+        Math.hypot(event.clientX - lastHandClick.x, event.clientY - lastHandClick.y) <=
+          (event.pointerType === 'touch' ? 10 : 6);
       if (doubleClick || !selected.has(id)) selected.add(id);
       else selected.delete(id);
       updateSelection();
       if (doubleClick) submitHumanPlay();
-      else if (event.detail > 0) lastHandClick = { id, time: now };
+      else if (event.detail > 0) lastHandClick = { id, time: now, x: event.clientX, y: event.clientY };
     });
   }
 

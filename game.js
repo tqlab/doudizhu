@@ -168,11 +168,11 @@
     return ranks.every((rank, index) => index === 0 || rank === ranks[index - 1] + 1);
   }
 
-  function findAirplane(counts, total) {
+  function findAirplane(counts, total, allowBare) {
     const maxLength = Math.floor(total / 3);
     for (let length = Math.min(maxLength, 12); length >= 2; length--) {
       const wingCount = total - length * 3;
-      if (wingCount !== 0 && wingCount !== length) continue;
+      if (wingCount !== length && !(allowBare && wingCount === 0)) continue;
       for (let start = 3; start <= 15 - length; start++) {
         const core = Array.from({ length }, (_, index) => start + index);
         if (!core.every(rank => counts.get(rank) === 3)) continue;
@@ -182,7 +182,7 @@
     return null;
   }
 
-  function evaluatePlay(cards, wildRank = null) {
+  function evaluatePlay(cards, wildRank = null, handSize = cards?.length) {
     if (!Array.isArray(cards) || cards.length === 0) return null;
     const total = cards.length;
     const hasWild = cards.some(card => card.wild);
@@ -202,12 +202,12 @@
     if (total === 4 && values.includes(4)) return combo('bomb', ranks.find(rank => counts.get(rank) === 4));
     if (total === 1) return combo('single', ranks[0]);
     if (total === 2 && values.includes(2)) return combo('pair', ranks[0]);
-    if (total === 3 && values.includes(3)) return combo('triple', ranks[0]);
+    if (total === 3 && total === handSize && values.includes(3)) return combo('triple', ranks[0]);
     if (total === 4 && values.includes(3)) return combo('tripleSingle', ranks.find(rank => counts.get(rank) === 3));
     if (total >= 5 && values.every(count => count === 1) && isConsecutive(ranks)) return combo('straight', ranks[ranks.length - 1], total);
     if (total >= 6 && total % 2 === 0 && values.every(count => count === 2) && isConsecutive(ranks)) return combo('pairStraight', ranks[ranks.length - 1], total / 2);
 
-    const airplane = findAirplane(counts, total);
+    const airplane = findAirplane(counts, total, total === handSize);
     if (airplane) return combo('airplane', airplane.main, airplane.chain, { attachment: airplane.attachment });
 
     if (total === 6 && values.includes(4) && !(counts.has(16) && counts.has(17))) {
@@ -226,11 +226,11 @@
     return play.main > previous.main;
   }
 
-  function autoWildRank(cards, previous = null, preferredRank = null) {
+  function autoWildRank(cards, previous = null, preferredRank = null, handSize = cards.length) {
     if (!cards.some(card => card.wild)) return null;
     const candidates = [];
     for (let rank = 3; rank <= 15; rank++) {
-      const combo = evaluatePlay(cards, rank);
+      const combo = evaluatePlay(cards, rank, handSize);
       if (combo && beats(combo, previous)) candidates.push({ rank, combo });
     }
     if (!candidates.length) return null;
@@ -249,7 +249,7 @@
     return candidates[0].rank;
   }
 
-  function generateNormalCandidates(hand, wildRank = null, varyWings = false) {
+  function generateNormalCandidates(hand, wildRank, varyWings, handSize) {
     const candidates = [];
     const groups = new Map();
     for (const card of hand) {
@@ -259,7 +259,7 @@
     }
     const ranks = [...groups.keys()].sort((a, b) => a - b);
     const add = cards => {
-      const combo = evaluatePlay(cards, wildRank);
+      const combo = evaluatePlay(cards, wildRank, handSize);
       if (combo) candidates.push({ cards: [...cards], wildRank: combo.wildRank, combo });
     };
     const protectedWing = card => groups.get(effectiveRank(card, wildRank)).length >= 4 ||
@@ -336,23 +336,24 @@
   function generateCandidates(hand, { forHint = false, varyWings = forHint } = {}) {
     const wild = hand.find(card => card.wild);
     const normalHand = hand.filter(card => !card.wild);
-    const all = generateNormalCandidates(normalHand, null, varyWings);
+    const all = generateNormalCandidates(normalHand, null, varyWings, hand.length);
     if (wild) {
       for (let rank = 3; rank <= 15; rank++) {
-        all.push(...generateNormalCandidates([...normalHand, wild], rank, varyWings));
+        all.push(...generateNormalCandidates([...normalHand, wild], rank, varyWings, hand.length));
       }
     }
     const unique = new Map();
     for (const candidate of all) {
-      if (needsTripleWing(hand, candidate.combo) || wouldStrandWild(hand, candidate.cards)) continue;
+      if (wouldStrandWild(hand, candidate.cards)) continue;
       const key = `${candidate.wildRank || 0}:${candidate.cards.map(card => card.id).sort().join(',')}`;
       if (!unique.has(key)) unique.set(key, candidate);
     }
     return [...unique.values()];
   }
 
-  function needsTripleWing(hand, combo) {
-    return combo?.type === 'triple' && hand.length > combo.length;
+  function needsWing(handSize, combo) {
+    if (!combo || handSize <= combo.length) return false;
+    return combo.type === 'triple' || (combo.type === 'airplane' && combo.attachment === 'none');
   }
 
   function wouldStrandWild(hand, cards) {
@@ -575,7 +576,7 @@
     container.classList.toggle('many-cards', hand.length > 10);
     const selectedCards = hand.filter(card => selected.has(card.id));
     const previous = game.lead && game.lead.player !== 0 ? game.lead.combo : null;
-    const wildRank = selectedCards.length ? autoWildRank(selectedCards, previous, pendingWildRank) : null;
+    const wildRank = selectedCards.length ? autoWildRank(selectedCards, previous, pendingWildRank, hand.length) : null;
     const humanTurn = game.phase === 'playing' && game.current === 0;
     // Preview the assigned rank without changing the hand's original order.
     const displayHand = previewHand(hand, selectedCards, wildRank);
@@ -649,8 +650,8 @@
     const teammateLeading = game.lead && playerIndex !== game.landlord && game.lead.player !== game.landlord;
     if (playerIndex === 0 && selected.size) {
       const cards = hand.filter(card => selected.has(card.id));
-      const wildRank = autoWildRank(cards, previous, pendingWildRank);
-      const combo = evaluatePlay(cards, wildRank);
+      const wildRank = autoWildRank(cards, previous, pendingWildRank, hand.length);
+      const combo = evaluatePlay(cards, wildRank, hand.length);
       if (combo && (!teammateLeading || cards.length === hand.length || !bombStrength(combo))) {
         if (playCards(playerIndex, cards, wildRank)) return;
       }
@@ -1027,8 +1028,8 @@
     const ids = new Set(cards.map(card => card.id));
     if (ids.size !== cards.length || cards.some(card => !player.hand.includes(card))) return false;
     if (wouldStrandWild(player.hand, cards)) return false;
-    const combo = evaluatePlay(cards, wildRank);
-    if (!combo || needsTripleWing(player.hand, combo)) return false;
+    const combo = evaluatePlay(cards, wildRank, player.hand.length);
+    if (!combo) return false;
     const previous = game.lead && game.lead.player !== playerIndex ? game.lead.combo : null;
     if (!beats(combo, previous)) return false;
     player.hand = player.hand.filter(card => !ids.has(card.id));
@@ -1620,23 +1621,30 @@
     aiTimer = window.setTimeout(act, 300 + Math.random() * 200);
   }
 
-  function showTripleRule() {
+  function showWingRule(combo) {
+    if (combo.type === 'airplane') {
+      setStatus(`飞机需要带 ${combo.chain} 张`, '每组三张带一张单牌，只有一次出完手牌时可以不带', '×');
+      return;
+    }
     setStatus('三张需要带一张', '只有最后一手才能三张不带', '×');
   }
 
   function submitHumanPlay() {
     if (!game || game.phase !== 'playing' || game.current !== 0 || performance.now() < game.actionReadyAt) return;
-    const cards = game.players[0].hand.filter(card => selected.has(card.id));
+    const hand = game.players[0].hand;
+    const cards = hand.filter(card => selected.has(card.id));
     if (!cards.length) return;
     const previous = game.lead && game.lead.player !== 0 ? game.lead.combo : null;
-    const wildRank = autoWildRank(cards, previous, pendingWildRank);
-    const combo = evaluatePlay(cards, wildRank ?? autoWildRank(cards, null, pendingWildRank));
+    const wildRank = autoWildRank(cards, previous, pendingWildRank, hand.length)
+      ?? autoWildRank(cards, null, pendingWildRank, hand.length);
+    const combo = evaluatePlay(cards, wildRank, hand.length);
     if (!combo) {
+      const bare = evaluatePlay(cards, autoWildRank(cards, null, pendingWildRank));
+      if (needsWing(hand.length, bare)) return showWingRule(bare);
       setStatus('这手牌不符合规则', cards.some(card => card.wild) ? '任意牌无法与所选牌组成合法牌型，请重新选择' : '请重新选择牌型', '×');
       return;
     }
-    if (needsTripleWing(game.players[0].hand, combo)) return showTripleRule();
-    if (wouldStrandWild(game.players[0].hand, cards)) {
+    if (wouldStrandWild(hand, cards)) {
       setStatus('任意牌需要搭配普通牌', '请为任意牌留一张 3 到 2 的牌，或这手一起打出', '×');
       return;
     }
@@ -1758,8 +1766,12 @@
     const hand = game.players[0].hand;
     const cards = hand.filter(card => selected.has(card.id));
     const previous = game.lead?.combo ?? null;
-    const combo = evaluatePlay(cards, autoWildRank(cards, previous));
-    if (needsTripleWing(hand, combo)) return showTripleRule();
+    const wildRank = autoWildRank(cards, previous, null, hand.length);
+    const combo = evaluatePlay(cards, wildRank, hand.length);
+    if (!combo) {
+      const bare = evaluatePlay(cards, autoWildRank(cards));
+      if (needsWing(hand.length, bare)) return showWingRule(bare);
+    }
     if (!combo || !beats(combo, previous)) {
       setStatus(`已选 ${cards.length} 张`, '请调整选牌，点击手牌区空白可清空', '♠');
     } else if (wouldStrandWild(hand, cards)) {

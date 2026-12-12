@@ -210,7 +210,7 @@
     const airplane = findAirplane(counts, total, total === handSize);
     if (airplane) return combo('airplane', airplane.main, airplane.chain, { attachment: airplane.attachment });
 
-    if (total === 6 && values.includes(4) && !(counts.has(16) && counts.has(17))) {
+    if (total === 6 && values.includes(4)) {
       return combo('fourTwo', ranks.find(rank => counts.get(rank) === 4));
     }
     return null;
@@ -249,7 +249,21 @@
     return candidates[0].rank;
   }
 
-  function generateNormalCandidates(hand, wildRank, varyWings, handSize) {
+  function looseTripleKicker(hand) {
+    const counts = new Uint8Array(18);
+    for (const card of hand) counts[card.rank]++;
+    // Keep pairs and runs intact. Save twos and jokers for taking control.
+    for (let rank = 3; rank <= 14; rank++) {
+      if (counts[rank] !== 1) continue;
+      let low = rank, high = rank;
+      while (low > 3 && counts[low - 1]) low--;
+      while (high < 14 && counts[high + 1]) high++;
+      if (high - low < 4) return hand.find(card => card.rank === rank);
+    }
+    return null;
+  }
+
+  function generateNormalCandidates(hand, wildRank, varyWings, handSize, kicker) {
     const candidates = [];
     const groups = new Map();
     for (const card of hand) {
@@ -267,6 +281,10 @@
     const byRank = (a, b) => Number(protectedWing(a)) - Number(protectedWing(b)) ||
       effectiveRank(a, wildRank) - effectiveRank(b, wildRank);
     const addSingleWings = (core, coreRanks, count) => {
+      if (count === 1 && kicker) {
+        add([...core, kicker]);
+        return;
+      }
       const spare = hand.filter(card => !coreRanks.includes(effectiveRank(card, wildRank))).sort(byRank);
       if (spare.length < count) return;
       if (varyWings && count === 1) {
@@ -333,13 +351,14 @@
     return candidates;
   }
 
-  function generateCandidates(hand, { forHint = false, varyWings = forHint } = {}) {
+  function generateCandidates(hand, { forHint = false, varyWings = forHint, preferLoose = !varyWings } = {}) {
     const wild = hand.find(card => card.wild);
     const normalHand = hand.filter(card => !card.wild);
-    const all = generateNormalCandidates(normalHand, null, varyWings, hand.length);
+    const kicker = preferLoose ? looseTripleKicker(normalHand) : null;
+    const all = generateNormalCandidates(normalHand, null, varyWings, hand.length, kicker);
     if (wild) {
       for (let rank = 3; rank <= 15; rank++) {
-        all.push(...generateNormalCandidates([...normalHand, wild], rank, varyWings, hand.length));
+        all.push(...generateNormalCandidates([...normalHand, wild], rank, varyWings, hand.length, kicker));
       }
     }
     const unique = new Map();
@@ -349,6 +368,16 @@
       if (!unique.has(key)) unique.set(key, candidate);
     }
     return [...unique.values()];
+  }
+
+  function carriesRocket(cards, combo) {
+    return combo.type === 'fourTwo' && cards.some(card => card.rank === 16) && cards.some(card => card.rank === 17);
+  }
+
+  // Manual play allows both jokers as wings. Keep both bombs available to
+  // the AI and hints, even before the immediate-win shortcut runs.
+  function strategyCandidates(hand, options) {
+    return generateCandidates(hand, options).filter(move => !carriesRocket(move.cards, move.combo));
   }
 
   function needsWing(handSize, combo) {
@@ -365,7 +394,7 @@
   const SCORE_KEY = 'wild-doudizhu-score';
   const INITIAL_SCORE = 1000;
   const BASE_STAKE = 10;
-  const TURN_SECONDS = { playing: 30 };
+  const TURN_SECONDS = { playing: 120 };
   const PHASE_LABELS = {
     ready: '准备', dealing: '发牌', bidding: '叫地主', robbing: '抢地主',
     playing: '出牌阶段', over: '本局结束'
@@ -735,9 +764,9 @@
   function renderAuctionMarks(container, index) {
     const marks = [];
     if (game.auction.passed.has(index)) marks.push(['declined', '不叫']);
-    if (game.auction.caller === index) marks.push(['called', '先叫']);
-    if (game.auction.robbed.has(index)) marks.push(['robbed', '抢过']);
-    if (game.phase === 'robbing' && game.auction.leader === index) marks.push(['candidate', '领先']);
+    if (game.auction.caller === index) marks.push(['called', '叫地主']);
+    if (game.auction.robbed.has(index)) marks.push(['robbed', '抢地主']);
+    if (game.auction.declinedRob.has(index)) marks.push(['declined', '不抢']);
     if (container.textContent === marks.map(mark => mark[1]).join('')) return;
     container.replaceChildren();
     for (const [kind, label] of marks) {
@@ -820,7 +849,7 @@
       bombMultiplier: 1,
       spring: '',
       multiplierEvent: '',
-      auction: { passed: new Set(), robbed: new Set(), caller: null, leader: null, remaining: [] },
+      auction: { passed: new Set(), robbed: new Set(), declinedRob: new Set(), caller: null, leader: null, remaining: [] },
       winner: null,
       settled: false,
       reviewing: false,
@@ -931,6 +960,7 @@
       game.robMultiplier *= 2;
       game.multiplierEvent = `${name}抢地主，×${before} → ×${playerMultiplier(0)}`;
     } else {
+      game.auction.declinedRob.add(playerIndex);
       const replies = ['我不抢了。', '不抢了。', '这把不抢。'];
       announce(replies[playerIndex], { rate: 1.08, pitch: 0.94 });
     }
@@ -972,7 +1002,7 @@
       // Rotate the prospective landlord to seat zero and play out the whole deal.
       const cache = new Map();
       const candidates = cards => {
-        if (!cache.has(cards)) cache.set(cards, generateCandidates(cards));
+        if (!cache.has(cards)) cache.set(cards, strategyCandidates(cards));
         return cache.get(cards);
       };
       const sizes = sample.map(cards => cards.length);
@@ -1175,7 +1205,7 @@
 
     // A new lead should change the shape without giving the landlord a
     // matching last play, or shed a long combination in one turn.
-    const leads = preferIntactBombs(remaining, generateCandidates(remaining));
+    const leads = preferIntactBombs(remaining, strategyCandidates(remaining));
     return leads.some(({ combo }) => {
       if (combo.type === 'single' || bombStrength(combo)) return false;
       if (combo.length >= 5) return true;
@@ -1194,7 +1224,7 @@
 
     // Keep control with another bomb or a high single/pair, then finish.
     // A lone high card among several disconnected singles is not enough.
-    return generateCandidates(remaining).some(move => {
+    return strategyCandidates(remaining).some(move => {
       const { type, main } = move.combo;
       if (!bombStrength(move.combo) && !((type === 'single' || type === 'pair') && main >= 15)) return false;
       return canGoOut(remaining.filter(card => !move.cards.includes(card)), null);
@@ -1326,7 +1356,9 @@
     const ranks = new Uint8Array(18);
     for (const card of hand) ranks[card.rank]++;
     const rocket = ranks[16] && ranks[17];
-    const fours = ranks.filter(n => n === 4).length;
+    const naturalFours = ranks.filter(n => n === 4).length;
+    const wildFour = rocket && !naturalFours && ranks[0] && ranks.includes(3);
+    const fours = naturalFours + Number(wildFour);
     const spare = hand.length - fours * 4 - rocket * 2;
     if (fours + rocket !== 2 || spare > 2) return null;
     const opponents = counts.filter((_, seat) => (seat === landlord) !== (index === landlord));
@@ -1412,7 +1444,7 @@
       return alternatives.some(move => !bombStrength(move.combo)) ? alternatives : options;
     }
     // Winning the trick for a small pair alone leaves the loose singles exposed.
-    const strongLead = generateCandidates(remaining).some(({ combo }) =>
+    const strongLead = strategyCandidates(remaining).some(({ combo }) =>
       combo.length >= 5 && combo.length * 2 >= remaining.length && !bombStrength(combo));
     if (strongLead) return options;
     return alternatives.filter(move => !bombStrength(move.combo) || hasBombFollowUp(hand, move));
@@ -1420,6 +1452,15 @@
 
   function computerOptions(hand, options, counts, index, lead, landlord, jokersOut = false) {
     let intact = preferIntactBombs(hand, options);
+    const next = nextPlayer(index);
+    const canFeedPartner = index !== landlord && next !== landlord && counts[next] <= 2;
+    if (!lead && !canFeedPartner && counts.some((n, seat) =>
+      n === 2 && (seat === landlord) !== (index === landlord))) {
+      // A longer lead cannot be answered by a single or a finishing pair.
+      // Keep a farmer's low lead available when the partner can go out first.
+      const long = intact.filter(move => move.combo.length > 2 && !bombStrength(move.combo));
+      if (long.length) intact = long;
+    }
     const threatened = counts.some((count, seat) =>
       (seat === landlord) !== (index === landlord) && count <= 4);
     if (jokersOut && !threatened) intact = saveTopTwo(hand, intact, lead);
@@ -1463,7 +1504,7 @@
     const started = performance.now();
     const hand = game.players[playerIndex].hand;
     const lead = game.lead;
-    let options = generateCandidates(hand, { varyWings: true }).filter(candidate => beats(candidate.combo, lead?.combo));
+    let options = strategyCandidates(hand, { varyWings: true, preferLoose: true }).filter(candidate => beats(candidate.combo, lead?.combo));
     if (!options.length) return null;
     const winner = options.find(candidate => candidate.cards.length === hand.length);
     if (winner) return winner;
@@ -1504,7 +1545,7 @@
     const cache = new Map();
     const candidatesFor = cards => {
       const key = cards.map(card => card.id).sort().join(',');
-      if (!cache.has(key)) cache.set(key, generateCandidates(cards));
+      if (!cache.has(key)) cache.set(key, strategyCandidates(cards));
       return cache.get(key);
     };
     search: while (performance.now() < deadline) {
@@ -1810,7 +1851,7 @@
     for (const card of hand) counts[card.rank]++;
     const splitPenalty = [0, 0, 1, 3, 7];
     const rated = [];
-    for (const candidate of generateCandidates(hand, { varyWings: true })) {
+    for (const candidate of strategyCandidates(hand, { varyWings: true })) {
       if (!beats(candidate.combo, previous)) continue;
       const used = new Array(18).fill(0);
       for (const card of candidate.cards) used[card.rank]++;
@@ -1923,6 +1964,7 @@
     } else if (wouldStrandWild(hand, cards)) {
       setStatus('任意牌需要搭配普通牌', '请为任意牌留一张 3 到 2 的牌，或这手一起打出', '×');
     } else {
+      if (carriesRocket(cards, combo)) return setStatus('已选四带二', '可带大小王，但四带二不计炸弹或王炸倍数', '♠');
       setStatus(`已选 ${comboLabel(combo)}`, `共 ${cards.length} 张，双击所选牌或点击“出牌”`, '♠');
     }
   }

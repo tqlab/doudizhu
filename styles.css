@@ -52,7 +52,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
   flex: 1;
   width: min(calc(100% - 2 * clamp(18px, 3.5vw, 56px)), 1424px);
   margin-inline: auto;
-  min-height: 620px;
+  min-height: 660px;
   overflow: hidden;
   border: 1px solid #584b38;
   border-radius: 26px;
@@ -284,12 +284,21 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .role-badge { display: none; font-size: 12px; font-weight: 700; padding: 4px 7px; border-radius: 6px; }
 .role-badge.landlord { display: inline; color: var(--accent-ink); background: var(--accent); }
 .role-badge.farmer { display: inline; color: #d9ecdf; background: #326054; }
-.auction-marks { display: flex; position: absolute; left: 0; top: -24px; gap: 4px; white-space: nowrap; }
+.auction-marks { display: flex; position: absolute; left: 0; bottom: calc(100% + 9px); gap: 4px; white-space: nowrap; }
 .opponent-right .auction-marks { left: auto; right: 0; }
 .auction-mark { display: inline-block; padding: 2px 6px; border-radius: 4px; color: #eee5d0; background: #42515a; font-size: 12px; font-weight: 750; }
-.auction-mark.called { color: #302316; background: #e6cfa1; }
-.auction-mark.robbed { color: #f1e9ff; background: #5f5071; }
-.auction-mark.candidate { color: #17362f; background: #b6ddc9; }
+.auction-mark.called { color: #30200a; background: #ffda77; }
+.auction-mark.robbed { color: white; background: #ba3322; }
+/* The first caller stays in the header. Show the latest choice at each seat. */
+.auction-marks .auction-mark:not(:last-child) { display: none; }
+.auction-marks .auction-mark {
+  padding: 3px 10px; border-radius: 7px; font-size: 20px; line-height: 1.2;
+  font-weight: 800; border: 1px solid #ffffff80; box-shadow: 0 2px 5px #0005;
+}
+.auction-mark.declined { background: #263944; color: white; }
+.preplay-selection .status-heading strong { color: #ffe09a; font-family: inherit; }
+.preplay-selection .status-detail { color: white; font-size: 18px; font-weight: 650; }
+#landlord-actions button { min-width: 112px; font-size: 21px; }
 .player.active .avatar { border-color: var(--accent); box-shadow: 0 0 0 2px #d0ac6459; }
 .player.active[data-role="landlord"] .avatar { box-shadow: 0 0 0 2px #e9c88b9c; }
 .opponent-hand { display: flex; margin: 20px 0 0; height: 46px; }
@@ -351,7 +360,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .score-chip span { display: block; color: var(--table-muted); font-size: 12px; }
 .score-chip strong { display: block; color: var(--accent); font-size: 20px; font-variant-numeric: tabular-nums; margin-top: 2px; text-shadow: 0 1px 8px #0008; }
 .human-info .last-play { width: min(60%, 460px); }
-.human .speech { left: 71px; top: 61px; }
+.human .speech { left: auto; right: 0; top: 73px; }
 .human-hand { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); display: flex; justify-content: center; width: 100%; height: 165px; padding-top: 24px; }
 .playing-card {
   --card-width: 90px;
@@ -437,6 +446,11 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .playing-card.mini .corner-rank { font-size: 17px; left: 4px; top: 5px; }
 .playing-card.mini .corner-suit { font-size: 13px; left: 5px; top: 24px; }
 .playing-card.mini .center-suit { font-size: 24px; right: 4px; bottom: 5px; }
+.last-play .playing-card.mini { --card-width: 50px; height: 70px; }
+.last-play .mini .corner-rank { font-size: 23px; top: 4px; left: 3px; }
+.last-play .mini .corner-suit { font-size: 17px; top: 30px; }
+.last-play .mini .center-suit { font-size: 28px; }
+.last-play .mini.joker-card .corner-rank { font-size: 15px; }
 .playing-card.mini.joker-card::before { inset: 3px; }
 .playing-card.mini.joker-card .corner-rank { display: block; top: 5px; left: 5px; font-size: 12px; writing-mode: horizontal-tb; letter-spacing: 0; }
 .playing-card.mini .joker-emblem { top: 63%; }
@@ -519,7 +533,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
     --human-bottom: 80px;
     --human-height: 278px;
     width: 100%;
-    min-height: 632px;
+    min-height: 730px;
     border-inline: 0;
     border-radius: 0;
     box-shadow: none;
@@ -567,6 +581,14 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
   .game-dialog p, .rules-content h3 { font-size: 18px; }
 }
 
+@media (min-width: 901px) and (max-height: 780px) {
+  .game-table { min-height: 686px; }
+}
+@media (max-width: 640px), (min-width: 901px) and (max-height: 780px) {
+  .game-table:not(.showdown) .opponent:has(.last-play:not(:empty)) .opponent-hand { display: none; }
+  .game-table:not(.showdown) .opponent .last-play:not(:empty) { margin-top: 22px; }
+}
+
 @media (max-width: 900px) {
   .game-table { --human-height: 237px; width: calc(100% - 24px); border-radius: 20px; }
   .avatar { width: 43px; height: 43px; font-size: 19px; border-radius: 12px; }
@@ -586,7 +608,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 @media (max-width: 640px) {
   .score-chip span { font-size: 11px; }
   .score-chip strong { font-size: 17px; }
-  .game-table { --human-bottom: 67px; --human-height: 224px; width: calc(100% - 14px); min-height: 596px; border-radius: 16px; }
+  .game-table { --human-bottom: 67px; --human-height: 224px; width: calc(100% - 14px); min-height: 674px; border-radius: 16px; }
   .game-table::after { inset: 5px; border-radius: 11px; }
   .player-card::before, .human .player-card::before { inset: -3px -4px; }
   .table-header { top: 10px; gap: 6px; }
@@ -594,7 +616,10 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
   .round-metrics { gap: 8px; padding: 6px 9px; }
   .multiplier { gap: 4px; padding-inline: 8px; }
   .multiplier strong { font-size: 22px; }
-  .opponent { top: 146px; width: 44%; }
+  .mini-cards { gap: 3px; }
+  .mini-cards .mini { --card-width: 34px; }
+  .mini-cards .mini .center-suit { font-size: 19px; }
+  .opponent { top: 176px; width: 44%; }
   .opponent-left { left: 9px; }
   .opponent-right { right: 9px; }
   .avatar { width: 34px; height: 34px; font-size: 17px; border-radius: 10px; }
@@ -602,17 +627,20 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
   .player-meta strong { font-size: 15px; }
   .player-meta > span { font-size: 13px; }
   .role-badge { padding: 3px 4px; font-size: 11px; }
-  .auction-marks { top: -20px; gap: 3px; }
+  .auction-marks .auction-mark { padding: 2px 6px; font-size: 17px; }
   .auction-mark { padding: 2px 4px; font-size: 11px; }
-  .speech { top: 56px; font-size: 13px; }
-  .human .speech { left: 59px; top: 60px; }
-  .opponent-hand { margin-top: 20px; height: 16px; }
+  .speech { top: 61px; font-size: 13px; }
+  .human .speech { top: 59px; }
+  .opponent-hand { margin-top: 21px; height: 16px; }
+
   .opponent-hand .card-back { width: 16px; height: 15px; }
-  .opponent .last-play .mini, .human-info .last-play .mini { --card-width: 34px; height: 46px; }
-  .last-play .mini .corner-suit { top: 22px; }
-  .last-play .mini .center-suit { font-size: 19px; }
-  .center-status { top: 289px; width: 92%; }
-  .preplay-selection .center-status { top: 248px; bottom: auto; width: 92%; }
+  .opponent .last-play .mini, .human-info .last-play .mini { --card-width: 40px; height: 56px; }
+  .last-play .mini .corner-rank { font-size: 20px; }
+  .last-play .mini.joker-card .corner-rank { font-size: 13px; left: 3px; }
+  .last-play .mini .corner-suit { top: 26px; font-size: 14px; }
+  .last-play .mini .center-suit { font-size: 22px; }
+  .center-status { top: 342px; width: 92%; }
+  .preplay-selection .center-status { top: 281px; bottom: auto; width: 92%; }
   .status-icon { display: none; }
   .center-status strong { font-size: 21px; }
   .status-detail { margin-top: 3px; font-size: 14px; }

@@ -464,20 +464,59 @@
   }
 
   const BOMB_EFFECT_MS = 1600;
+  const HEAVY_BOMB_MS = 2200;
+
+  function showHeavyBlast(avatar) {
+    const table = elements['game-table'];
+    const blast = document.createElement('div');
+    blast.className = 'heavy-blast';
+    blast.setAttribute('aria-hidden', 'true');
+    const title = document.createElement('strong');
+    title.textContent = `重炸 ×${BOMB_RULES.doubleBomb.factor}`;
+    blast.append(title);
+    table.append(blast);
+    const source = avatar.getBoundingClientRect();
+    const bounds = blast.getBoundingClientRect();
+    const x = source.left + source.width / 2 - bounds.left;
+    const y = source.top + source.height / 2 - bounds.top;
+    const radius = Math.hypot(Math.max(x, bounds.width - x), Math.max(y, bounds.height - y));
+    blast.style.setProperty('--origin-x', x + 'px');
+    blast.style.setProperty('--origin-y', y + 'px');
+    blast.style.setProperty('--diameter', radius * 2 + 'px');
+    window.setTimeout(() => blast.remove(), HEAVY_BOMB_MS);
+  }
+
   let bombEffectUntil = 0;
 
-  function showBombEffect(playerIndex) {
+  function showBombEffect(playerIndex, type) {
     const avatar = elements.players[playerIndex].root.querySelector('.avatar');
     elements['game-table'].querySelector('.bomb-effect')?.remove();
+    const enhanced = type === 'doubleBomb';
+    const duration = enhanced ? HEAVY_BOMB_MS : BOMB_EFFECT_MS;
     const effect = document.createElement('span');
     effect.className = 'bomb-effect';
     effect.setAttribute('aria-hidden', 'true');
     const sparks = document.createElement('span');
     sparks.className = 'bomb-sparks';
     effect.append(sparks);
+    if (enhanced) {
+      effect.classList.add('five-card-bomb');
+      const wave = document.createElement('span');
+      wave.className = 'bomb-aftershock';
+      effect.append(wave);
+      for (let i = 0; i < 20; i++) {
+        const ember = document.createElement('span');
+        ember.className = 'bomb-ember';
+        ember.style.setProperty('--angle', `${i * 18}deg`);
+        ember.style.setProperty('--range', `${65 + (i * 29) % 62}px`);
+        ember.style.setProperty('--delay', `${810 + (i % 4) * 64}ms`);
+        effect.append(ember);
+      }
+    }
     avatar.append(effect);
-    bombEffectUntil = performance.now() + BOMB_EFFECT_MS;
-    window.setTimeout(() => effect.remove(), BOMB_EFFECT_MS);
+    if (enhanced) showHeavyBlast(avatar);
+    bombEffectUntil = performance.now() + duration;
+    window.setTimeout(() => effect.remove(), duration);
   }
 
   function showSpeech(playerIndex, text) {
@@ -773,6 +812,7 @@
     stopVictory();
     stopComputerSearch();
     bombEffectUntil = 0;
+    elements['game-table'].querySelector('.heavy-blast')?.remove();
     if (lastAnnouncement) {
       lastAnnouncement = null;
       window.speechSynthesis.cancel();
@@ -1046,7 +1086,6 @@
       const name = playerIndex === 0 ? '你' : game.players[playerIndex].name;
       const before = playerMultiplier(0);
       game.bombMultiplier *= bomb.factor;
-      showBombEffect(playerIndex);
       game.multiplierEvent = `${name}打出${TYPE_LABELS[combo.type]}，×${before} → ×${playerMultiplier(0)}`;
     }
     showSpeech(playerIndex, `${comboLabel(combo)}${combo.wildRank ? ` · 当作 ${rankLabel(combo.wildRank)}` : ''}`);
@@ -1060,9 +1099,11 @@
       endGame(playerIndex);
     } else {
       advanceTurn(playerIndex);
-      if (showPlay) game.actionReadyAt = performance.now() + CARD_PLAY_MS;
+      if (combo.type === 'doubleBomb') game.actionReadyAt = performance.now() + HEAVY_BOMB_MS;
+      else if (showPlay) game.actionReadyAt = performance.now() + CARD_PLAY_MS;
       render();
     }
+    if (bomb) showBombEffect(playerIndex, combo.type);
     animateCardPlay(playerIndex, origins);
     if (game.phase === 'playing') scheduleAI();
     return true;
@@ -1149,26 +1190,78 @@
     return safe.length ? safe : singles.filter(move => move.combo.main === highest);
   }
 
-  function farmerOptions(options, counts, index, lead, landlord, samples) {
+  function hasCoverFollowUp(hand, single, landlordCount) {
+    const remaining = hand.filter(card => card.id !== single.cards[0].id);
+    if (canGoOut(remaining, null)) return true;
+
+    // A new lead should change the shape without giving the landlord a
+    // matching last play, or shed a long combination in one turn.
+    const leads = preferIntactBombs(remaining, generateCandidates(remaining));
+    return leads.some(({ combo }) => {
+      if (combo.type === 'single' || bombStrength(combo)) return false;
+      if (combo.length >= 5) return true;
+      if (combo.length === landlordCount) return false;
+      if (combo.type === 'pair') {
+        return !combo.wildRank && remaining.filter(card => card.rank === combo.main).length === 2;
+      }
+      return true;
+    });
+  }
+
+  function hasBombFollowUp(hand, bomb) {
+    const used = new Set(bomb.cards.map(card => card.id));
+    const remaining = hand.filter(card => !used.has(card.id));
+    if (canGoOut(remaining, null)) return true;
+
+    // Keep control with another bomb or a high single/pair, then finish.
+    // A lone high card among several disconnected singles is not enough.
+    return generateCandidates(remaining).some(move => {
+      const { type, main } = move.combo;
+      if (!bombStrength(move.combo) && !((type === 'single' || type === 'pair') && main >= 15)) return false;
+      return canGoOut(remaining.filter(card => !move.cards.includes(card)), null);
+    });
+  }
+
+  function farmerOptions(options, counts, index, lead, landlord, samples, hand) {
     const guard = nextPlayer(index) === landlord;
     const teammateLeading = lead && lead.player !== landlord;
     // Both callers take an immediate win first. Never spend a bomb on a partner otherwise.
     if (teammateLeading) {
       if (!guard || bombStrength(lead.combo)) return [null];
       options = options.filter(move => !move || !bombStrength(move.combo));
+      // The landlord acts next. Cover a low single before considering a pass
+      // based on hand sizes, even when our partner is close to finishing.
+      if (lead.combo.type === 'single') {
+        const singles = options.filter(move => move?.combo.type === 'single');
+        if (!singles.length) return [null];
+        if (counts[landlord] === 1) {
+          return [singles.reduce((a, b) => a.combo.main > b.combo.main ? a : b)];
+        }
+        if (lead.combo.main < 12) {
+          const high = singles.filter(move => move.combo.main >= 12 &&
+            (move.combo.main < 15 || hasCoverFollowUp(hand, move, counts[landlord])));
+          const loose = high.filter(move => hand.filter(card => card.rank === move.combo.main).length === 1);
+          if (loose.length) return loose;
+          // Keep the later endgame checks from reintroducing a reserved two or joker.
+          options = options.filter(move => !move || move.combo.main < 15 || high.includes(move));
+        }
+      }
     }
-    if (!guard) return options;
-
-    // With time to spare, shed small cards before spending a bomb to take control.
-    // A bomb-only lead is still legal, and immediate wins were handled by the caller.
-    if (counts[landlord] >= LANDLORD_LONG_HAND) {
-      if (teammateLeading) return [null];
-      const quiet = options.filter(move => !move || !bombStrength(move.combo));
-      return quiet.length ? quiet : options;
-    }
-    if (counts[landlord] <= 4) {
+    if (guard && counts[landlord] <= 4) {
       options = limitImmediateExit(options, counts[index], lead, landlord, samples.map(hands => hands[landlord]));
     }
+    // Both farmers should shed weak cards before leading a bomb. Apply this
+    // after checking immediate losses so a forced stop is never discarded.
+    const quiet = options.filter(move => !move || !bombStrength(move.combo));
+    if (quiet.length && quiet.length < options.length) {
+      if (!lead || counts[landlord] >= LANDLORD_LONG_HAND) {
+        options = quiet;
+      } else if (counts[landlord] > 2 || quiet.some(Boolean)) {
+        options = options.filter(move => !move || !bombStrength(move.combo) || hasBombFollowUp(hand, move));
+      }
+    }
+    if (!guard) return options;
+    if (counts[landlord] >= LANDLORD_LONG_HAND) return teammateLeading ? [null] : options;
     if (options.length === 1) return options;
     const ordinary = options.filter(move => move && !bombStrength(move.combo));
     if (teammateLeading && options.includes(null)) {
@@ -1250,6 +1343,7 @@
 
   function estimateOutcome(sample, observer, firstMove, startingLead, landlord, candidatesFor, deadline) {
     const hands = [...sample];
+    let jokersLeft = hands.reduce((n, hand) => n + hand.filter(card => card.joker).length, 0);
     let current = observer;
     let lead = startingLead;
     let move = firstMove;
@@ -1259,6 +1353,7 @@
       if (performance.now() >= deadline) return null;
       if (move) {
         const used = new Set(move.cards.map(card => card.id));
+        for (const card of move.cards) if (card.joker) jokersLeft--;
         hands[current] = hands[current].filter(card => !used.has(card.id));
         if (!hands[current].length) return Number((current === landlord) === (observer === landlord));
         lead = { player: current, combo: move.combo };
@@ -1269,11 +1364,11 @@
       if (!options.length && !lead) break;
       const counts = hands.map(hand => hand.length);
       if (options.some(candidate => candidate.cards.length === counts[current])) return Number((current === landlord) === (observer === landlord));
-      const replies = computerOptions(hands[current], options, counts, current, lead, landlord);
+      const replies = computerOptions(hands[current], options, counts, current, lead, landlord, jokersLeft === 0);
       if (lead) replies.push(null);
       const choices = current === landlord
         ? landlordOptions(replies, counts, landlord, lead)
-        : farmerOptions(replies, counts, current, lead, landlord, [hands]);
+        : farmerOptions(replies, counts, current, lead, landlord, [hands], hands[current]);
       move = rankComputerMoves(choices, counts, current, lead, landlord)[0].move;
     }
     return .5;
@@ -1297,8 +1392,28 @@
     return fours === 1 && move.combo.type === 'bomb';
   }
 
-  function computerOptions(hand, options, counts, index, lead, landlord) {
+  function saveTopTwo(hand, options, lead) {
+    const two = options.find(move => move.combo.type === 'single' && move.combo.main === 15);
+    if (!two) return options;
+    const remaining = hand.filter(card => card.id !== two.cards[0].id);
+    if (canGoOut(remaining, null)) return options;
+    const alternatives = options.filter(move => move !== two);
+    if (!lead) {
+      // Don't spend a bomb just to keep the highest single.
+      return alternatives.some(move => !bombStrength(move.combo)) ? alternatives : options;
+    }
+    // Winning the trick for a small pair alone leaves the loose singles exposed.
+    const strongLead = generateCandidates(remaining).some(({ combo }) =>
+      combo.length >= 5 && combo.length * 2 >= remaining.length && !bombStrength(combo));
+    if (strongLead) return options;
+    return alternatives.filter(move => !bombStrength(move.combo) || hasBombFollowUp(hand, move));
+  }
+
+  function computerOptions(hand, options, counts, index, lead, landlord, jokersOut = false) {
     let intact = preferIntactBombs(hand, options);
+    const threatened = counts.some((count, seat) =>
+      (seat === landlord) !== (index === landlord) && count <= 4);
+    if (jokersOut && !threatened) intact = saveTopTwo(hand, intact, lead);
     if (!hand.some(card => card.wild)) return intact;
     const ranks = new Uint8Array(18);
     let fours = 0;
@@ -1315,8 +1430,6 @@
 
     // Keep the last natural four and the wild together. In the endgame
     // allow a counterbomb, preferring a natural four over a wild bomb.
-    const threatened = counts.some((count, seat) =>
-      (seat === landlord) !== (index === landlord) && count <= 4);
     const early = hand.length > 7 && !threatened;
     const saved = intact.filter(move => !spendsReserve(move, fours));
     if (lead ? early : saved.length) return saved;
@@ -1346,7 +1459,8 @@
     const winner = options.find(candidate => candidate.cards.length === hand.length);
     if (winner) return winner;
     const counts = game.players.map(player => player.hand.length);
-    options = computerOptions(hand, options, counts, playerIndex, lead, game.landlord);
+    const jokersOut = game.playedIds.has('joker-small') && game.playedIds.has('joker-big');
+    options = computerOptions(hand, options, counts, playerIndex, lead, game.landlord, jokersOut);
     if (lead) options.push(null);
     if (options.length === 1) return options[0];
 
@@ -1354,7 +1468,7 @@
     if (playerIndex === game.landlord) {
       options = landlordOptions(options, counts, game.landlord, lead);
     } else {
-      options = farmerOptions(options, counts, playerIndex, lead, game.landlord, samples.hands);
+      options = farmerOptions(options, counts, playerIndex, lead, game.landlord, samples.hands, hand);
     }
     if (options.length === 1) return options[0];
     const ranked = rankComputerMoves(options, counts, playerIndex, lead, game.landlord);

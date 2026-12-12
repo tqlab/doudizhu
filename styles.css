@@ -168,6 +168,89 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
     mask-image: radial-gradient(circle closest-side, transparent 60%, black 75% 93%, transparent);
     animation: bomb-rays .79s .76s ease-out both;
   }
+  .five-card-bomb { inset: -36%; }
+  .five-card-bomb::before {
+    filter: drop-shadow(0 0 4px #fffbd6) drop-shadow(0 0 10px #ff9a17) drop-shadow(0 0 16px #fa3737);
+  }
+  .five-card-bomb::after {
+    background: radial-gradient(circle, white 16%, #fff793 30%, #ff9a16 45%, #ff3636 60%);
+    animation-duration: .86s;
+  }
+  .avatar:has(.five-card-bomb) { animation: bomb-impact .34s .79s ease-out; }
+  .bomb-aftershock {
+    position: absolute; inset: 0; border-radius: 50%; border: 3px solid #fff7cf;
+    box-shadow: 0 0 5px #ffb324, 0 0 16px #ff4931, inset 0 0 12px #ff7813;
+    animation: bomb-ring .88s 1.02s ease-out both;
+  }
+  .bomb-ember {
+    position: absolute; top: 50%; left: 50%; width: 4px; height: 18px;
+    border-radius: 50%; background: linear-gradient(#fff, #ffd44a 35%, transparent);
+    filter: drop-shadow(0 0 3px #ff7b17);
+    animation: bomb-ember-flight .96s var(--delay) ease-out both;
+  }
+  .bomb-ember:nth-child(3n) { background: linear-gradient(white, #ff6855, transparent); }
+}
+.game-table:has(.heavy-blast) .center-status { visibility: hidden; }
+.heavy-blast {
+  position: absolute; inset: 0; z-index: 10; overflow: hidden; pointer-events: none;
+  display: grid; place-items: center;
+}
+.heavy-blast strong {
+  position: relative; z-index: 1; isolation: isolate;
+  font: 1000 clamp(54px, 11vw, 100px)/1.2 system-ui, sans-serif;
+  color: #fff2b1; letter-spacing: -.04em; white-space: nowrap;
+  text-shadow: 0 .045em #df470a, 0 .085em #722006, 0 .1em .18em #340a00;
+  transform: skew(-10deg) rotate(-6deg);
+}
+.heavy-blast strong::before {
+  content: ""; position: absolute; inset: -18% -30%; z-index: -1;
+  background: linear-gradient(100deg, #ff8c10, #c8320b 23%, #7b130d 65%, #ff8f09);
+  clip-path: polygon(0 22%, 24% 24%, 17% 5%, 46% 16%, 59% 0, 61% 14%, 98% 7%, 85% 34%, 100% 42%, 82% 60%, 95% 82%, 73% 78%, 78% 98%, 49% 84%, 30% 100%, 31% 85%, 1% 91%, 15% 65%, 0 59%, 13% 46%);
+}
+.showdown .heavy-blast strong { top: 106px; font-size: clamp(38px, 7vw, 62px); }
+@media (prefers-reduced-motion: no-preference) {
+  .heavy-blast { animation: blast-light 2.2s ease-out both; }
+  .heavy-blast::before, .heavy-blast::after {
+    content: ""; position: absolute; left: var(--origin-x); top: var(--origin-y);
+    width: var(--diameter); aspect-ratio: 1; border-radius: 50%;
+    background: radial-gradient(closest-side, transparent 79%, #ff55103d 90%, #ff9e2399 95%, #fff5bc 97%, #ff881066 98%, transparent);
+    animation: blast-wave 1.1s .76s ease-out both;
+  }
+  .heavy-blast::after {
+    background: repeating-conic-gradient(#ffde83 0 .4deg, transparent .6deg 4deg, #ff843b 4.2deg 4.8deg, transparent 5deg 9deg);
+    mask-image: radial-gradient(closest-side, transparent 45%, black 80%, transparent);
+    animation-delay: .9s;
+  }
+  .heavy-blast strong { animation: blast-title 1.48s .7s both; }
+}
+@keyframes blast-light {
+  0%, 100% { background-color: transparent; }
+  32% { background-color: #1e050b55; }
+  40% { background-color: #ffae3645; box-shadow: inset 0 0 70px #ff5e00ad; }
+  70% { background-color: #320b153d; box-shadow: inset 0 0 45px #fe500050; }
+}
+@keyframes blast-wave {
+  0% { transform: translate(-50%, -50%) scale(.02); opacity: 0; }
+  15% { opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(1.1); opacity: 0; }
+}
+@keyframes blast-title {
+  0% { transform: scale(.15) rotate(-14deg); opacity: 0; }
+  16% { transform: skew(-10deg) rotate(-6deg) scale(1.23); opacity: 1; }
+  28%, 76% { transform: skew(-10deg) rotate(-6deg); opacity: 1; }
+  100% { transform: skew(-10deg) rotate(-6deg) scale(1.13); opacity: 0; }
+}
+@keyframes bomb-impact {
+  0%, 100% { transform: none; }
+  20% { transform: translate(-4px, 2px) rotate(-6deg); }
+  40% { transform: translate(4px, -3px) rotate(5deg); }
+  65% { transform: translate(-2px, 1px) rotate(-3deg); }
+  85% { transform: translateX(1px); }
+}
+@keyframes bomb-ember-flight {
+  0% { transform: rotate(var(--angle)) translateY(-12px); opacity: 0; }
+  18% { opacity: 1; }
+  100% { transform: translateY(32px) rotate(var(--angle)) translateY(calc(-1 * var(--range))) scale(.35); opacity: 0; }
 }
 @keyframes bomb-pop {
   0% { transform: translateY(-65%) scale(.4) rotate(-28deg); opacity: 0; }

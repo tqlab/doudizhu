@@ -91,6 +91,28 @@
     return groupCost() + singletonCount * 5;
   }
 
+  // During bidding the observer's non-bomb cards are already known.
+  function completeDeal(remaining, reserved, knownExtras = []) {
+    let best;
+    let bestCost = Infinity;
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const bottom = shuffle(remaining);
+      const extras = reserved.map(bombs => bottom.splice(0, 17 - bombs.length));
+      const groups = extras.concat(knownExtras);
+      if (groups.some(hand => {
+        const counts = new Uint8Array(18);
+        return hand.concat(bottom).some(card => ++counts[card.rank] === 4);
+      })) continue;
+      const costs = groups.map(dealHandCost);
+      const cost = costs[0] + costs[1] + costs[2] + Math.max(...costs);
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = { hands: reserved.map((bombs, seat) => bombs.concat(extras[seat])), bottom };
+      }
+    }
+    return best;
+  }
+
   function shuffleForDeal() {
     const deck = createDeck();
     const bombCount = 3 + Math.floor(Math.random() * 3);
@@ -103,24 +125,8 @@
     });
 
     const remaining = deck.filter(card => !ranks.includes(card.rank));
-    let bestDeck;
-    let bestCost = Infinity;
-    for (let attempt = 0; attempt < 24; attempt++) {
-      const pool = shuffle(remaining);
-      const extras = reserved.map(bombs => pool.splice(0, 17 - bombs.length));
-      // Any seat can win the bid. Count the bottom cards for each possible landlord.
-      if (extras.some(hand => {
-        const counts = new Uint8Array(18);
-        return hand.concat(pool).some(card => ++counts[card.rank] === 4);
-      })) continue;
-      const handCosts = extras.map(dealHandCost);
-      const cost = handCosts[0] + handCosts[1] + handCosts[2] + Math.max(...handCosts);
-      if (cost < bestCost) {
-        bestCost = cost;
-        bestDeck = reserved.flatMap((bombs, seat) => shuffle(bombs.concat(extras[seat]))).concat(pool);
-      }
-    }
-    if (bestDeck) return bestDeck;
+    const deal = completeDeal(remaining, reserved);
+    if (deal) return deal.hands.flatMap(hand => shuffle(hand)).concat(deal.bottom);
 
     // If every sample exceeded the cap, split each remaining rank across all seats.
     const pool = [];
@@ -366,7 +372,7 @@
     ready: '准备', dealing: '发牌', bidding: '叫地主', robbing: '抢地主',
     playing: '出牌阶段', over: '本局结束'
   };
-  const formatPoints = new Intl.NumberFormat('zh-CN');
+  const formatPoints = new Intl.NumberFormat('zh-CN', { useGrouping: false });
   let game = null;
   let selected = new Set();
   let pendingWildRank = null;
@@ -383,7 +389,7 @@
   let elements = {};
 
   function cacheElements() {
-    const ids = ['game-table', 'round-label', 'multiplier-label', 'multiplier', 'round-stake', 'multiplier-event', 'bottom-cards', 'landlord-caller', 'human-hand', 'status-icon', 'status-title', 'status-detail', 'turn-countdown', 'deal-actions', 'landlord-actions', 'decline-landlord', 'claim-landlord', 'double-actions', 'play-actions', 'pass-button', 'hint-button', 'play-button', 'rules-dialog', 'reset-score-dialog', 'round-result', 'result-title', 'result-detail', 'result-score', 'result-total', 'final-hands'];
+    const ids = ['game-table', 'round-label', 'multiplier-label', 'multiplier', 'round-stake', 'multiplier-event', 'bottom-cards', 'landlord-caller', 'human-hand', 'status-icon', 'status-title', 'status-detail', 'turn-countdown', 'deal-actions', 'landlord-actions', 'decline-landlord', 'claim-landlord', 'double-actions', 'play-actions', 'pass-button', 'hint-button', 'play-button', 'rules-dialog', 'reset-score-dialog', 'round-result', 'table-play-again', 'show-result', 'result-title', 'result-detail', 'result-score', 'result-total', 'round-scores'];
     for (const id of ids) elements[id] = document.getElementById(id);
     elements.players = [0, 1, 2].map(index => ({
       root: document.getElementById(`player-${index}`),
@@ -421,7 +427,7 @@
     saveScores(scores.map(() => 0));
     if (game.winner !== null) {
       updateText(elements['result-total'], formatPoints.format(scores[0]));
-      renderFinalHands(game.deltas);
+      renderRoundScores(game.deltas);
     }
   }
 
@@ -651,8 +657,11 @@
     updateText(elements['decline-landlord'], game.phase === 'robbing' ? '不抢' : '不叫');
     updateText(elements['claim-landlord'], game.phase === 'robbing' ? '抢地主' : '叫地主');
     elements['play-actions'].classList.toggle('hidden', !humanTurn);
-    elements['game-table'].classList.toggle('round-complete', game.winner !== null);
-    elements['round-result'].classList.toggle('hidden', game.winner === null);
+    elements['game-table'].classList.toggle('showdown', game.winner !== null);
+    elements['round-result'].classList.toggle('hidden', !game.settled || game.reviewing);
+    elements['table-play-again'].classList.toggle('hidden', !game.reviewing);
+    elements['show-result'].classList.toggle('hidden', !game.reviewing);
+    elements['round-label'].classList.toggle('hidden', game.reviewing);
     elements['pass-button'].disabled = !humanTurn || !game.lead || game.lead.player === 0;
     elements['play-button'].disabled = !humanTurn || selected.size === 0;
     elements['hint-button'].disabled = !humanTurn;
@@ -679,6 +688,12 @@
   function renderOpponentHand(container, index) {
     const hand = game.players[index].hand;
     container.replaceChildren();
+    if (game.winner !== null) {
+      const columns = hand.length > 10 ? Math.ceil(hand.length / 2) : hand.length;
+      container.style.setProperty('--columns', Math.max(1, columns));
+      for (const card of hand) container.append(cardElement(card, { mini: true }));
+      return;
+    }
     for (let count = 0; count < Math.min(hand.length, 12); count++) container.append(cardBack());
   }
 
@@ -724,7 +739,7 @@
     const deck = shuffleForDeal();
     const names = ['牌桌玩家', '林小七', '陈阿宝'];
     game = {
-      players: names.map(name => ({ name, hand: [], role: null, plays: 0, lastPlay: null })),
+      players: names.map(name => ({ name, hand: [], role: null, plays: 0 })),
       deck,
       bottom: deck.slice(51),
       phase: 'ready',
@@ -739,6 +754,8 @@
       multiplierEvent: '',
       auction: { passed: new Set(), robbed: new Set(), caller: null, leader: null, remaining: [] },
       winner: null,
+      settled: false,
+      reviewing: false,
       deltas: null
     };
     selected = new Set();
@@ -758,15 +775,19 @@
   function beginDeal() {
     if (game.phase !== 'ready') return;
     game.phase = 'dealing';
-    dealCards(7);
-    render();
-    aiTimer = window.setTimeout(() => {
-      dealCards(17);
+    function dealBatch(count) {
+      dealCards(count);
+      if (count < 17) {
+        render();
+        aiTimer = window.setTimeout(() => dealBatch(Math.min(17, count + 3)), 250);
+        return;
+      }
       game.deck = null;
       game.phase = 'bidding';
       render();
       scheduleAI();
-    }, 650);
+    }
+    dealBatch(3);
   }
 
   function startNextRound() {
@@ -849,24 +870,58 @@
     advanceRobbing();
   }
 
-  function handStrength(playerIndex) {
-    const hand = game.players[playerIndex].hand;
-    const counts = {};
-    let strength = hand.some(card => card.wild) ? 1 : 0;
-    for (const card of hand) {
-      if (card.wild) continue;
-      counts[card.rank] = (counts[card.rank] || 0) + 1;
-      if (card.rank === 17) strength += 2;
-      if (card.rank === 16) strength += 1.4;
-      if (card.rank === 15) strength += .5;
+  const BID_SEARCH_MS = 1100;
+
+  function estimateLandlordWinRate(hand, budget) {
+    const deadline = performance.now() + budget;
+    const held = new Set(hand.map(card => card.id));
+    const pool = createDeck().filter(card => !held.has(card.id));
+    const counts = new Uint8Array(18);
+    for (const card of hand) counts[card.rank]++;
+    const unseen = [];
+    for (let rank = 3; rank <= 15; rank++) if (!counts[rank]) unseen.push(rank);
+
+    // The deal gives each seat one bomb, then up to two different seats a second.
+    const own = counts.filter(n => n === 4).length;
+    const extras = hand.filter(c => counts[c.rank] !== 4);
+    // Three bombs always means one per seat. With four or five bombs each
+    // possible allocation has one third of that probability.
+    const distributions = (own === 2
+      ? [[1, 1], [2, 1], [1, 2]]
+      : [[1, 1], [1, 1], [1, 1], [2, 1], [1, 2], [2, 2]])
+      .filter(([left, right]) => left + right <= unseen.length);
+    if (!distributions.length) return 0;
+    let wins = 0;
+    let trials = 0;
+    while (trials < 160 && performance.now() < deadline) {
+      const [left, right] = distributions[Math.floor(Math.random() * distributions.length)];
+      const ranks = shuffle(unseen).slice(0, left + right);
+      const bombs = [ranks.slice(0, left), ranks.slice(left)].map(group => pool.filter(c => group.includes(c.rank)));
+      const loose = pool.filter(card => !ranks.includes(card.rank));
+      const deal = completeDeal(loose, bombs, [extras]);
+      if (!deal) continue;
+      const sample = [hand.concat(deal.bottom), ...deal.hands];
+      // Rotate the prospective landlord to seat zero and play out the whole deal.
+      const cache = new Map();
+      const candidates = cards => {
+        if (!cache.has(cards)) cache.set(cards, generateCandidates(cards));
+        return cache.get(cards);
+      };
+      const sizes = sample.map(cards => cards.length);
+      const leads = computerOptions(sample[0], candidates(sample[0]), sizes, 0, null, 0);
+      const first = rankComputerMoves(leads, sizes, 0, null, 0)[0].move;
+      const result = estimateOutcome(sample, 0, first, null, 0, candidates, deadline);
+      if (result === null) break;
+      wins += result;
+      trials++;
+      if (trials >= 32 && Math.abs(wins / trials - .55) > .24) break;
     }
-    strength += Object.values(counts).filter(count => count === 4).length * 2.2;
-    return strength;
+    return trials ? wins / trials : 0;
   }
 
-  function shouldAIClaimLandlord(playerIndex) {
-    const threshold = game.phase === 'bidding' ? 2 : 2.8 + (game.robMultiplier > 1 ? .4 : 0);
-    return handStrength(playerIndex) >= threshold;
+  function shouldAIClaimLandlord(hand, phase, multiplier, budget) {
+    const threshold = phase === 'bidding' ? .50 : multiplier > 1 ? .62 : .56;
+    return estimateLandlordWinRate(hand, budget) >= threshold;
   }
 
   function advanceTurn(playerIndex) {
@@ -891,8 +946,7 @@
     player.hand = player.hand.filter(card => !ids.has(card.id));
     for (const id of ids) game.playedIds.add(id);
     player.plays++;
-    player.lastPlay = { cards: [...cards], combo };
-    game.lastPlays[playerIndex] = player.lastPlay;
+    game.lastPlays[playerIndex] = { cards: [...cards], combo };
     game.lead = { player: playerIndex, combo };
     const bomb = BOMB_RULES[combo.type];
     if (bomb) {
@@ -1120,11 +1174,20 @@
   }
 
   function computerOptions(hand, options, counts, index, lead, landlord) {
-    const intact = preferIntactBombs(hand, options);
+    let intact = preferIntactBombs(hand, options);
     if (!hand.some(card => card.wild)) return intact;
     const ranks = new Uint8Array(18);
     let fours = 0;
     for (const card of hand) if (++ranks[card.rank] === 4) fours++;
+
+    // A ready pair keeps both the wild and every potential bomb intact.
+    // Only compare legal replies, so a lower pair never blocks a wild one.
+    if (lead?.combo.type === 'pair' && (fours || ranks.includes(3))) {
+      const readyPair = move => move.combo.type === 'pair' && !move.wildRank && ranks[move.combo.main] === 2;
+      if (intact.some(readyPair)) {
+        intact = intact.filter(move => move.combo.type !== 'pair' || readyPair(move));
+      }
+    }
 
     // Keep the last natural four and the wild together. In the endgame
     // allow a counterbomb, preferring a natural four over a wild bomb.
@@ -1243,7 +1306,8 @@
 
   function startComputerSearch(index) {
     const hand = game.players[index].hand;
-    const position = {
+    const bidding = game.phase === 'bidding' || game.phase === 'robbing';
+    const position = bidding ? { hand, phase: game.phase, multiplier: game.robMultiplier } : {
       landlord: game.landlord, lead: game.lead, bottom: game.bottom, playedIds: game.playedIds,
       players: game.players.map((player, seat) => ({
         hand: seat === index ? hand : new Array(player.hand.length)
@@ -1255,13 +1319,19 @@
     const finish = choice => {
       stopComputerSearch();
       window.clearTimeout(aiTimer);
+      if (bidding) {
+        chooseLandlord(index, choice);
+        return;
+      }
       if (choice) {
         const ids = new Set(choice.cards.map(card => card.id));
         if (playCards(index, hand.filter(card => ids.has(card.id)), choice.wildRank)) return;
       }
       if (!passTurn(index)) playOnTimeout(index);
     };
-    const fallback = () => finish(chooseAIPlay(index));
+    const fallback = () => finish(bidding
+      ? shouldAIClaimLandlord(hand, position.phase, position.multiplier, 120)
+      : chooseAIPlay(index));
     try {
       const worker = new Worker(url);
       computerWorker = worker;
@@ -1272,7 +1342,7 @@
         if (computerWorker === worker) fallback();
       };
       worker.postMessage({ position, index });
-      aiTimer = window.setTimeout(fallback, SEARCH_MS + 800);
+      aiTimer = window.setTimeout(fallback, (bidding ? BID_SEARCH_MS : SEARCH_MS) + 800);
     } catch {
       fallback();
     } finally {
@@ -1280,50 +1350,24 @@
     }
   }
 
-  function finalCardGroup(label, cards, wildRank = null) {
-    const group = document.createElement('div');
-    group.className = 'final-hand-cards';
-    const title = document.createElement('strong');
-    title.textContent = label;
-    group.append(title);
-    for (const card of cards) group.append(cardElement(card, { mini: true, wildRank }));
-    return group;
-  }
-
-  function renderFinalHands(deltas) {
-    const container = elements['final-hands'];
+  function renderRoundScores(deltas) {
+    const container = elements['round-scores'];
     container.replaceChildren();
     game.players.forEach((player, index) => {
-      const row = document.createElement('div');
-      row.className = 'final-hand-row';
       const meta = document.createElement('div');
-      meta.className = 'final-hand-meta';
+      meta.className = 'round-score-meta';
       const name = document.createElement('strong');
       name.textContent = index === 0 ? '我' : player.name;
       const detail = document.createElement('span');
       detail.textContent = `${player.role === 'landlord' ? '地主' : '农民'} ×${playerMultiplier(index)}`;
       const scoreLine = document.createElement('span');
-      scoreLine.className = 'final-hand-score';
+      scoreLine.className = 'round-score-points';
       scoreLine.textContent = `积分 ${formatPoints.format(scores[index])}（${formatDelta(deltas[index])}）`;
       const marks = document.createElement('div');
-      marks.className = 'final-hand-marks';
+      marks.className = 'round-score-marks';
       renderAuctionMarks(marks, index);
       meta.append(name, detail, scoreLine, marks);
-      const action = game.lastPlays[index];
-      const last = player.lastPlay;
-      let label = index === game.winner ? '收官牌' : '最后一轮';
-      if (!action) label = '本轮未轮到';
-      if (action?.passed) label = '本轮不出';
-      if (last) {
-        label += action === last ? ' · ' : ' · 上次出牌 ';
-        label += comboLabel(last.combo);
-        if (last.combo.wildRank) label += ' · 任意牌当作 ' + rankLabel(last.combo.wildRank);
-      }
-      const played = finalCardGroup(label, last?.cards ?? [], last?.combo.wildRank);
-      played.classList.add('final-play');
-      const remaining = finalCardGroup(player.hand.length ? '剩余 ' + player.hand.length + ' 张' : '已出完', player.hand);
-      row.append(meta, played, remaining);
-      container.append(row);
+      container.append(meta);
     });
   }
 
@@ -1354,13 +1398,16 @@
     elements['result-detail'].textContent = factors.join(' · ');
     elements['result-score'].textContent = formatDelta(deltas[0]);
     elements['result-total'].textContent = formatPoints.format(scores[0]);
-    renderFinalHands(deltas);
+    elements['round-result'].querySelector('details').open = false;
+    renderRoundScores(deltas);
     render();
-    elements['result-title'].focus();
     const finishedRound = game;
     window.setTimeout(() => {
-      if (game === finishedRound) elements['result-title'].textContent = '本局结算';
-    }, 3000);
+      if (game !== finishedRound) return;
+      game.settled = true;
+      render();
+      elements['result-title'].focus();
+    }, 2500);
   }
 
   function scheduleAI() {
@@ -1384,7 +1431,7 @@
         window.speechSynthesis.cancel();
       }
       if (game.phase === 'bidding' || game.phase === 'robbing') {
-        chooseLandlord(game.current, shouldAIClaimLandlord(game.current));
+        startComputerSearch(game.current);
       }
     }
     aiTimer = window.setTimeout(act, 300 + Math.random() * 200);
@@ -1465,12 +1512,24 @@
   }
 
   function bindEvents() {
+    document.getElementById('hide-result').addEventListener('click', () => {
+      game.reviewing = true;
+      render();
+      elements['show-result'].focus();
+    });
+    elements['show-result'].addEventListener('click', () => {
+      game.reviewing = false;
+      render();
+      elements['result-title'].focus();
+    });
     document.getElementById('new-game-button').addEventListener('click', startNextRound);
-    document.getElementById('play-again-button').addEventListener('click', () => {
+    function playAgain() {
       startNextRound();
       announce('再来一局');
       elements['game-table'].scrollIntoView({ block: 'start' });
-    });
+    }
+    elements['table-play-again'].addEventListener('click', playAgain);
+    document.getElementById('play-again-button').addEventListener('click', playAgain);
     document.getElementById('rules-button').addEventListener('click', () => elements['rules-dialog'].showModal());
     document.getElementById('reset-score-button').addEventListener('click', () => {
       elements['reset-score-dialog'].returnValue = '';
@@ -1608,7 +1667,11 @@
   if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
     self.onmessage = ({ data }) => {
       game = data.position;
-      self.postMessage(chooseAIPlay(data.index, SEARCH_MS));
+      if (game.phase === 'bidding' || game.phase === 'robbing') {
+        self.postMessage(shouldAIClaimLandlord(game.hand, game.phase, game.multiplier, BID_SEARCH_MS));
+      } else {
+        self.postMessage(chooseAIPlay(data.index, SEARCH_MS));
+      }
     };
   } else if (typeof document !== 'undefined') init();
 })();

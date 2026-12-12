@@ -14,6 +14,7 @@
       <div class="table-header">
         <section class="round-info" aria-live="polite">
           <div class="round-metrics">
+            <button id="show-result" class="hidden" aria-controls="round-result">查看结算</button>
             <span id="round-label">叫地主</span>
             <span class="multiplier"><span id="multiplier-label">当前倍数</span> <strong id="multiplier">×1</strong></span>
             <span id="round-stake">底分 10</span>
@@ -38,7 +39,7 @@
           <div class="player-meta">
             <strong>林小七</strong>
             <span>剩余 <b id="count-1">17</b> 张</span>
-            <span class="player-score">积分 <b id="score-1">1,000</b></span>
+            <span class="player-score">积分 <b id="score-1">1000</b></span>
           </div>
           <span class="role-badge" id="role-1"></span>
           <div class="auction-marks" id="auction-marks-1"></div>
@@ -58,7 +59,7 @@
           <div class="player-meta">
             <strong>陈阿宝</strong>
             <span>剩余 <b id="count-2">17</b> 张</span>
-            <span class="player-score">积分 <b id="score-2">1,000</b></span>
+            <span class="player-score">积分 <b id="score-2">1000</b></span>
           </div>
           <span class="role-badge" id="role-2"></span>
           <div class="auction-marks" id="auction-marks-2"></div>
@@ -86,7 +87,7 @@
                 <span class="avatar-initial">我</span>
                 <span class="landlord-portrait"><span class="landlord-face"></span></span>
               </div>
-              <div class="score-chip" role="status"><span>累计积分</span><strong id="score">1,000</strong></div>
+              <div class="score-chip" role="status"><span>累计积分</span><strong id="score">1000</strong></div>
             </div>
             <div class="player-meta">
               <strong>我的手牌</strong><span>剩余 <b id="count-0">17</b> 张</span>
@@ -118,6 +119,7 @@
         </div>
       </section>
 
+      <button id="table-play-again" class="primary-button hidden">再来一局</button>
       <section id="round-result" class="round-result hidden" aria-labelledby="result-title">
         <div class="result-summary">
           <div>
@@ -129,11 +131,14 @@
             <div><span>累计积分</span><strong id="result-total"></strong></div>
           </div>
         </div>
-        <button class="primary-button" id="play-again-button">再来一局</button>
-        <section class="final-hands" aria-labelledby="final-hands-title">
-          <h3 id="final-hands-title">最后出牌与剩余手牌</h3>
-          <div id="final-hands"></div>
-        </section>
+        <details class="round-scores">
+          <summary>各家积分</summary>
+          <div id="round-scores"></div>
+        </details>
+        <div class="result-actions">
+          <button class="secondary-button" id="hide-result">查看牌桌</button>
+          <button class="primary-button" id="play-again-button">再来一局</button>
+        </div>
       </section>
     </main>
 

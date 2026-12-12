@@ -167,6 +167,19 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 }
 .card-back:first-child { margin-left: 0; }
 .last-play { display: flex; min-height: 62px; }
+.pass-badge {
+  align-self: flex-start;
+  padding: 5px 14px;
+  border: 1px solid #e9bb72;
+  border-radius: 10px;
+  background: #10232f;
+  color: #ffdb89;
+  font-size: clamp(20px, 2vw, 27px);
+  font-weight: 800;
+  line-height: 1.3;
+  white-space: nowrap;
+  box-shadow: 0 3px 9px #0006;
+}
 .last-play .playing-card + .playing-card { margin-left: min(-2px, (100% - var(--card-width)) / var(--card-gaps, 1) - var(--card-width)); }
 .opponent-right .player-card { margin-left: auto; }
 .opponent-right .last-play, .opponent-right .opponent-hand { justify-content: flex-end; }
@@ -519,6 +532,41 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
   .showdown .opponent-hand .corner-suit { left: 2px; top: 21px; }
   .showdown .opponent-hand .center-suit { font-size: 16px; }
   .showdown:has(.opponent-hand > :nth-child(11)) { min-height: 630px; }
+}
+
+.victory {
+  position: absolute; inset: 0; z-index: 11; pointer-events: none;
+  display: grid; place-items: center;
+  background: radial-gradient(ellipse at center, #07142380, transparent 70%);
+}
+.victory canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.victory-banner {
+  position: relative; width: min(100%, 650px); text-align: center; padding: 13px 0 18px;
+  background: linear-gradient(90deg, transparent, #081c2de8 26% 74%, transparent);
+}
+.victory-banner::before, .victory-banner::after {
+  content: ""; position: absolute; left: 9%; width: 82%; height: 1px;
+  background: linear-gradient(90deg, transparent, #e0aa51, #fff0b1, #e0aa51, transparent);
+}
+.victory-banner::before { top: 0; }
+.victory-banner::after { bottom: 0; }
+.victory-banner strong {
+  display: block; padding-left: .28em; font: 900 clamp(39px, 11vw, 78px)/1.2 var(--title-font);
+  background: linear-gradient(#fffde9 12%, #ffedac 43%, #ffb54d 76%, #fff3b5);
+  background-clip: text; color: transparent;
+  filter: drop-shadow(0 3px 0 #713514) drop-shadow(0 0 12px #ffae355e);
+}
+.victory-banner span {
+  display: block; margin-top: 7px; font-size: clamp(15px, 3vw, 21px);
+  color: #fff4d9; font-weight: 650; letter-spacing: .05em;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .victory-banner { animation: victory-entrance .42s ease-out both; }
+}
+@keyframes victory-entrance {
+  from { opacity: 0; transform: scale(.8); }
+  65% { opacity: 1; transform: scale(1.05); }
+  to { transform: scale(1); }
 }
 
 @media (prefers-reduced-motion: reduce) {

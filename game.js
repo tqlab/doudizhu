@@ -389,7 +389,7 @@
   let elements = {};
 
   function cacheElements() {
-    const ids = ['game-table', 'round-label', 'multiplier-label', 'multiplier', 'round-stake', 'multiplier-event', 'bottom-cards', 'landlord-caller', 'human-hand', 'status-icon', 'status-title', 'status-detail', 'turn-countdown', 'deal-actions', 'landlord-actions', 'decline-landlord', 'claim-landlord', 'double-actions', 'play-actions', 'pass-button', 'hint-button', 'play-button', 'rules-dialog', 'reset-score-dialog', 'round-result', 'table-play-again', 'show-result', 'result-title', 'result-detail', 'result-score', 'result-total', 'round-scores'];
+    const ids = ['game-table', 'round-label', 'multiplier-label', 'multiplier', 'round-stake', 'multiplier-event', 'bottom-cards', 'landlord-caller', 'human-hand', 'status-icon', 'status-title', 'status-detail', 'turn-countdown', 'deal-actions', 'landlord-actions', 'decline-landlord', 'claim-landlord', 'double-actions', 'play-actions', 'pass-button', 'hint-button', 'play-button', 'rules-dialog', 'reset-score-dialog', 'victory', 'victory-title', 'victory-message', 'round-result', 'table-play-again', 'show-result', 'result-title', 'result-detail', 'result-score', 'result-total', 'round-scores'];
     for (const id of ids) elements[id] = document.getElementById(id);
     elements.players = [0, 1, 2].map(index => ({
       root: document.getElementById(`player-${index}`),
@@ -520,7 +520,14 @@
     const container = elements.players[playerIndex].lastPlay;
     container.replaceChildren();
     const last = game.lastPlays[playerIndex];
-    if (!last || last.passed) return;
+    if (!last) return;
+    if (last.passed) {
+      const badge = document.createElement('span');
+      badge.className = 'pass-badge';
+      badge.textContent = '不出';
+      container.append(badge);
+      return;
+    }
     container.style.setProperty('--card-gaps', Math.max(1, last.cards.length - 1));
     for (const card of last.cards) container.append(cardElement(card, { mini: true, wildRank: last.combo.wildRank }));
   }
@@ -726,6 +733,7 @@
   }
 
   function newGame() {
+    stopVictory();
     stopComputerSearch();
     if (lastAnnouncement) {
       lastAnnouncement = null;
@@ -928,7 +936,8 @@
     const next = nextPlayer(playerIndex);
     if (game.lead && next === game.lead.player) {
       game.lead = null;
-      game.lastPlays.fill(null);
+      // Both pass badges stay on the table until the new lead is played.
+      game.lastPlays[next] = null;
     }
     game.current = next;
   }
@@ -946,6 +955,7 @@
     player.hand = player.hand.filter(card => !ids.has(card.id));
     for (const id of ids) game.playedIds.add(id);
     player.plays++;
+    game.lastPlays = game.lastPlays.map(last => last?.passed ? null : last);
     game.lastPlays[playerIndex] = { cards: [...cards], combo };
     game.lead = { player: playerIndex, combo };
     const bomb = BOMB_RULES[combo.type];
@@ -974,7 +984,7 @@
 
   function passTurn(playerIndex) {
     if (!game || game.phase !== 'playing' || game.current !== playerIndex || !game.lead || game.lead.player === playerIndex) return false;
-    showSpeech(playerIndex, '不出');
+    elements.players[playerIndex].speech.classList.remove('visible');
     game.lastPlays[playerIndex] = { passed: true };
     advanceTurn(playerIndex);
     selected = new Set();
@@ -1371,6 +1381,69 @@
     });
   }
 
+  let fireworksFrame = null;
+
+  function stopVictory() {
+    if (fireworksFrame !== null) cancelAnimationFrame(fireworksFrame);
+    fireworksFrame = null;
+    elements.victory.classList.add('hidden');
+  }
+
+  function showVictory(winner, landlordWon) {
+    elements['victory-title'].textContent = landlordWon ? '地主胜利！' : '农民胜利！';
+    const message = game.spring ? `${game.spring}！${playerName(winner)}率先出完，倍数翻番！`
+      : landlordWon ? `${playerName(winner)}率先出完，独赢全场！` : `${playerName(winner)}率先出完，农民联手获胜！`;
+    elements['victory-message'].textContent = message;
+    elements.victory.classList.remove('hidden');
+    const canvas = elements.victory.querySelector('canvas');
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = width * ratio;
+    canvas.height = height * ratio;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.scale(ratio, ratio);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    const radius = Math.min(width * .29, height * .25);
+    const sparks = [];
+    for (const [delay, x, y, color] of [
+      [0, .25, .3, '#ffc456'], [.18, .76, .28, '#ff827b'],
+      [.52, .53, .18, '#78e7ff'], [.85, .16, .61, '#ff9384'],
+      [1.08, .83, .63, '#ffd568'], [1.34, .36, .25, '#ffe082'],
+      [1.48, .67, .31, '#72eaff']
+    ]) {
+      for (let i = 0; i < 72; i++) {
+        const angle = (i + Math.random()) * Math.PI * 2 / 72;
+        const speed = radius * (.45 + Math.random() * .7);
+        sparks.push({ delay, x: width * x, y: height * y, color: i % 4 ? color : '#fff6c8',
+          dx: speed * Math.cos(angle), dy: speed * Math.sin(angle), life: .65 + Math.random() * .55 });
+      }
+    }
+    const start = performance.now();
+    function draw(now) {
+      const elapsed = (now - start) / 1000;
+      ctx.clearRect(0, 0, width, height);
+      for (const spark of sparks) {
+        const t = elapsed - spark.delay;
+        if (t < 0 || t >= spark.life) continue;
+        // Drag slows the expanding ring while gravity bends the trails down.
+        const tail = Math.max(0, t - .055);
+        const a = 1 - Math.exp(-3 * tail), b = 1 - Math.exp(-3 * t);
+        ctx.beginPath();
+        ctx.moveTo(spark.x + spark.dx * a, spark.y + spark.dy * a + radius * .45 * tail * tail);
+        ctx.lineTo(spark.x + spark.dx * b, spark.y + spark.dy * b + radius * .45 * t * t);
+        ctx.strokeStyle = spark.color;
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = 1 - t / spark.life;
+        ctx.stroke();
+      }
+      fireworksFrame = requestAnimationFrame(draw);
+    }
+    fireworksFrame = requestAnimationFrame(draw);
+  }
+
   function endGame(winner) {
     game.phase = 'over';
     game.winner = winner;
@@ -1401,9 +1474,11 @@
     elements['round-result'].querySelector('details').open = false;
     renderRoundScores(deltas);
     render();
+    showVictory(winner, landlordWon);
     const finishedRound = game;
     window.setTimeout(() => {
       if (game !== finishedRound) return;
+      stopVictory();
       game.settled = true;
       render();
       elements['result-title'].focus();

@@ -344,11 +344,15 @@
     }
     const unique = new Map();
     for (const candidate of all) {
-      if (wouldStrandWild(hand, candidate.cards)) continue;
+      if (needsTripleWing(hand, candidate.combo) || wouldStrandWild(hand, candidate.cards)) continue;
       const key = `${candidate.wildRank || 0}:${candidate.cards.map(card => card.id).sort().join(',')}`;
       if (!unique.has(key)) unique.set(key, candidate);
     }
     return [...unique.values()];
+  }
+
+  function needsTripleWing(hand, combo) {
+    return combo?.type === 'triple' && hand.length > combo.length;
   }
 
   function wouldStrandWild(hand, cards) {
@@ -1024,7 +1028,7 @@
     if (ids.size !== cards.length || cards.some(card => !player.hand.includes(card))) return false;
     if (wouldStrandWild(player.hand, cards)) return false;
     const combo = evaluatePlay(cards, wildRank);
-    if (!combo) return false;
+    if (!combo || needsTripleWing(player.hand, combo)) return false;
     const previous = game.lead && game.lead.player !== playerIndex ? game.lead.combo : null;
     if (!beats(combo, previous)) return false;
     player.hand = player.hand.filter(card => !ids.has(card.id));
@@ -1616,6 +1620,10 @@
     aiTimer = window.setTimeout(act, 300 + Math.random() * 200);
   }
 
+  function showTripleRule() {
+    setStatus('三张需要带一张', '只有最后一手才能三张不带', '×');
+  }
+
   function submitHumanPlay() {
     if (!game || game.phase !== 'playing' || game.current !== 0 || performance.now() < game.actionReadyAt) return;
     const cards = game.players[0].hand.filter(card => selected.has(card.id));
@@ -1627,6 +1635,7 @@
       setStatus('这手牌不符合规则', cards.some(card => card.wild) ? '任意牌无法与所选牌组成合法牌型，请重新选择' : '请重新选择牌型', '×');
       return;
     }
+    if (needsTripleWing(game.players[0].hand, combo)) return showTripleRule();
     if (wouldStrandWild(game.players[0].hand, cards)) {
       setStatus('任意牌需要搭配普通牌', '请为任意牌留一张 3 到 2 的牌，或这手一起打出', '×');
       return;
@@ -1750,6 +1759,7 @@
     const cards = hand.filter(card => selected.has(card.id));
     const previous = game.lead?.combo ?? null;
     const combo = evaluatePlay(cards, autoWildRank(cards, previous));
+    if (needsTripleWing(hand, combo)) return showTripleRule();
     if (!combo || !beats(combo, previous)) {
       setStatus(`已选 ${cards.length} 张`, '请调整选牌，点击手牌区空白可清空', '♠');
     } else if (wouldStrandWild(hand, cards)) {

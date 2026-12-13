@@ -92,11 +92,11 @@
   }
 
   // During bidding the observer's non-bomb cards are already known.
-  function completeDeal(remaining, reserved, knownExtras = []) {
+  function completeDeal(remaining, reserved, knownExtras = [], random = Math.random) {
     let best;
     let bestCost = Infinity;
     for (let attempt = 0; attempt < 24; attempt++) {
-      const bottom = shuffle(remaining);
+      const bottom = shuffle(remaining, random);
       const extras = reserved.map(bombs => bottom.splice(0, 17 - bombs.length));
       const groups = extras.concat(knownExtras);
       if (groups.some(hand => {
@@ -858,6 +858,14 @@
     }
   }
 
+  // Keep physical IDs and printed ranks together. A wild played as an ace
+  // consumes the wild, never a fifth physical ace.
+  function recordPlay(memory, seat, cards, combo) {
+    const ids = cards.map(c => c.id);
+    for (const id of ids) memory.playedIds.add(id);
+    memory.history.push({seat, combo: {...combo}, ids, played: cards.map(c => c.rank)});
+  }
+
   function roundMemory() {
     return { playedIds: new Set(), history: [] };
   }
@@ -1105,8 +1113,7 @@
     const previous = game.lead && game.lead.player !== playerIndex ? game.lead.combo : null;
     if (!beats(combo, previous)) return false;
     player.hand = player.hand.filter(card => !ids.has(card.id));
-    for (const id of ids) game.playedIds.add(id);
-    game.history.push({ seat: playerIndex, combo, ids: cards.map(c => c.id), played: cards.map(c => c.rank) });
+    recordPlay(game, playerIndex, cards, combo);
     player.plays++;
     game.lastPlays = game.lastPlays.map(last => last?.passed ? null : last);
     const played = wildRank ? sortHand([...cards], 'rank', wildRank) : [...cards];
@@ -1639,7 +1646,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { springFor, sharedMultiplier, workerSource, roundMemory, inferHands, BOMB_RULES, decide, shuffleForDeal, wouldStrandWild, nextPlayer, createDeck, shuffle, sortHand, evaluatePlay, beats, autoWildRank, generateCandidates };
+    module.exports = { shouldAIClaimLandlord, springFor, sharedMultiplier, workerSource, roundMemory, recordPlay, inferHands, BOMB_RULES, decide, shuffleForDeal, wouldStrandWild, nextPlayer, createDeck, shuffle, sortHand, evaluatePlay, beats, autoWildRank, generateCandidates };
   }
   if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
     self.onmessage = ({ data }) => {

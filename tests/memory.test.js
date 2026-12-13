@@ -146,10 +146,10 @@ for (const seat of [1,2]) {
   });
 }
 
-test('detect a possible triple even outside the sampled hands after a rocket', () => {
+test('enumerate all possible fours after a rocket even beyond the usual sample limit', () => {
   const state = publicView(position([[14,14,14,9],[6,6,6,6,0,3,5,8],
     [3,4,5,7,8,10,11,12,13,15]], [16,17],0,0),1);
-  assert.equal(inferHands(state,1).exact,false);
+  assert.ok(inferHands(state,1).exact && inferHands(state,1).hands.length > 256);
   assert.equal(decide(state,1,0)?.combo.type,'doubleBomb');
 });
 
@@ -219,4 +219,59 @@ test('three spent twos prove the remaining two cannot be part of a higher pair',
   state.history = [];
   assert.ok(inferHands(state,2).hands.some(h => h[0].every(c => c.rank === 13)));
   assert.equal(decide(state,2,0).combo.type,'single');
+});
+
+test('rebuild the played-card index from all three seats, preserving physical wild identity', () => {
+  const {recordPlay} = require('../game');
+  const memory = roundMemory();
+  const deck = createDeck();
+  const take = r => deck.splice(deck.findIndex(c => c.rank === r),1)[0];
+  const plays = [[8],[9],[10],[14,14,14,14,0]];
+  for (const [i,ranks] of plays.entries()) {
+    const cards = ranks.map(take);
+    const combo = evaluatePlay(cards, i === 3 ? 14 : null);
+    recordPlay(memory,[0,2,1,0][i],cards,combo);
+    combo.main = -1;
+  }
+  assert.deepEqual(memory.history.map(h => h.seat),[0,2,1,0]);
+  assert.equal(memory.history.at(-1).combo.main,14);
+  assert.deepEqual(memory.history.at(-1).played,[14,14,14,14,0]);
+  assert.equal(memory.playedIds.size,8);
+  for (const seat of [1,2]) {
+    const view = counterPosition(seat,[5,9,12]);
+    const expected = inferHands(view,seat);
+    delete view.playedIds;
+    assert.deepEqual(inferHands(view,seat),expected);
+    assert.equal(decide(view,seat,65),null);
+  }
+});
+
+test('always cover a forced triple with a kicker, even without a rollout budget', () => {
+  let checked = 0;
+  for (let rank = 4; rank <= 15; rank++) {
+    for (let triple = 4; triple <= 15; triple++) {
+      if (rank === triple) continue;
+      for (const seat of [1,2]) {
+        const loose = [4,5,6,7,8,9,10,11].filter(r => r !== rank && r !== triple);
+        const hands = [[triple,triple,triple,16],loose.slice(0,3),loose.slice(0,3)];
+        hands[seat] = [rank,rank,rank,rank,...loose.slice(3,6)];
+        const view = publicView(position(hands,[3,3,3,3],0,4),seat);
+        const move = decide(view,seat,0);
+        assert.equal(move?.combo.type,'bomb');
+        checked++;
+      }
+    }
+  }
+  assert.equal(checked,264);
+});
+
+test('a hidden wild can complete either a triple or a last bomb', () => {
+  const respond = (rest,budget) => {
+    const view = publicView(position([rest,[16,17,14,10],[13,12,11]],[4,4,4,4],0,4),1);
+    return decide(view,1,budget);
+  };
+  for (const budget of [0,65,2400]) {
+    assert.equal(respond([0,15,15,5],budget)?.combo.type,'rocket');
+    assert.equal(respond([0,15,15,15],budget),null);
+  }
 });

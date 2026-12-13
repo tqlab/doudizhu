@@ -115,17 +115,17 @@ test('guaranteed partner exit takes priority over a personal two-play finish', (
   for (const budget of [0, 65, 2400]) assert.equal(decide(state, 2, budget).combo.main, 5);
 });
 
-test('four aces beat four queens and preserve the wild for a second bomb', () => {
+test('five aces guarantee the last triple before four twos can counter', () => {
   const { generateCandidates } = require('../game');
   for (const partner of [[3], [3,4], [3,4,6]]) {
     const state = publicView(position([[15,15,15,15,3,4,5,6,7],
       [0,14,14,14,14,8,8,8],partner], [12,12,12,12], 0, 4), 1);
     for (const budget of [0,65,2400]) {
       const move = decide(state, 1, budget);
-      assert.equal(move?.combo.type, 'bomb');
-      assert.ok(move.cards.every(c => c.rank === 14));
+      assert.equal(move?.combo.type, 'doubleBomb');
+      assert.ok(move.cards.every(c => c.rank === 14 || c.wild));
       const rest = state.players[1].hand.filter(c => !move.cards.includes(c));
-      assert.ok(generateCandidates(rest).some(m => m.combo.type === 'bomb' && m.wildRank === 8));
+      assert.ok(generateCandidates(rest).some(m => m.combo.type === 'triple' && m.combo.main === 8));
     }
   }
 });

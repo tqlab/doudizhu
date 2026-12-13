@@ -5,8 +5,18 @@ function createStrategy(rules) {
   const SEARCH_MS = 2400;
   let game;
 
+  // A replay can supply the action log without the redundant playedIds index.
+  // Preserve older partial replays where only the index covers the early tricks.
+  function publicPosition(position) {
+    const playedIds = new Set(position.playedIds);
+    for (const play of position.history || []) {
+      if (play.ids) for (const id of play.ids) playedIds.add(id);
+    }
+    return {...position, playedIds};
+  }
+
   function decide(position, index, budget = 65) {
-    game = position;
+    game = publicPosition(position);
     try {
       return chooseAIPlay(index, budget);
     } finally {
@@ -14,10 +24,14 @@ function createStrategy(rules) {
     }
   }
 
+  // At most C(19,4) rank multisets, including both jokers and the wild.
+  const FOUR_CARD_LIMIT = 3876;
+
   function inferHands(position, index, count = 32) {
-    game = position;
+    game = publicPosition(position);
     try {
-      return buildModel(index)(count);
+      const small = game.players.some((p, seat) => seat !== index && p.hand.length <= 4);
+      return buildModel(index, small ? FOUR_CARD_LIMIT : 256)(count);
     } finally {
       game = null;
     }
@@ -25,8 +39,14 @@ function createStrategy(rules) {
 
   const BID_SEARCH_MS = 1100;
 
-  function estimateLandlordWinRate(hand, budget) {
+  function estimateLandlordWinRate(hand, budget, threshold) {
     const deadline = performance.now() + budget;
+    // Reuse a deterministic stream per rank multiset, independent of suits,
+    // order and the random draws used for the real deal.
+    hand = [...hand].sort((a,b) => a.rank - b.rank);
+    let seed = 2166136261;
+    for (const card of hand) seed = Math.imul(seed ^ card.rank, 16777619);
+    const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
     const held = new Set(hand.map(card => card.id));
     const pool = createDeck().filter(card => !held.has(card.id));
     const counts = new Uint8Array(18);
@@ -46,12 +66,12 @@ function createStrategy(rules) {
     if (!distributions.length) return 0;
     let wins = 0;
     let trials = 0;
-    while (trials < 160 && performance.now() < deadline) {
-      const [left, right] = distributions[Math.floor(Math.random() * distributions.length)];
-      const ranks = shuffle(unseen).slice(0, left + right);
+    while (trials < 320 && performance.now() < deadline) {
+      const [left, right] = distributions[Math.floor(random() * distributions.length)];
+      const ranks = shuffle(unseen, random).slice(0, left + right);
       const bombs = [ranks.slice(0, left), ranks.slice(left)].map(group => pool.filter(c => group.includes(c.rank)));
       const loose = pool.filter(card => !ranks.includes(card.rank));
-      const deal = completeDeal(loose, bombs, [extras]);
+      const deal = completeDeal(loose, bombs, [extras], random);
       if (!deal) continue;
       const sample = [hand.concat(deal.bottom), ...deal.hands];
       // Rotate the prospective landlord to seat zero and play out the whole deal.
@@ -67,14 +87,15 @@ function createStrategy(rules) {
       if (result === null) break;
       wins += result;
       trials++;
-      if (trials >= 32 && Math.abs(wins / trials - .55) > .24) break;
+      // Spend the extra trials only near the actual bid or rob threshold.
+      if (trials >= 48 && trials % 16 === 0 && Math.abs(wins / trials - threshold) > 1.15 / Math.sqrt(trials)) break;
     }
     return trials ? wins / trials : 0;
   }
 
   function shouldAIClaimLandlord(hand, phase, multiplier, budget) {
     const threshold = phase === 'bidding' ? .50 : multiplier > 1 ? .62 : .56;
-    return estimateLandlordWinRate(hand, budget) >= threshold;
+    return estimateLandlordWinRate(hand, budget, threshold) >= threshold;
   }
 
   const LONG_HAND = 8;
@@ -131,15 +152,20 @@ function createStrategy(rules) {
     return beats(evaluatePlay(hand, autoWildRank(hand, previous)), previous);
   }
 
-  function limitImmediateExit(options, handSize, lead, next, possibleHands) {
+  function limitImmediateExit(options, handSize, lead, next, possibleHands, weights) {
     const immediateLosses = options.map(move => {
       if (move?.cards.length === handSize) return 0;
       // Passing gives the next player a free lead if they played the last hand.
       const previous = move?.combo ?? (lead?.player === next ? null : lead?.combo);
-      return possibleHands.filter(hand => canGoOut(hand, previous)).length;
+      // A feasible but unsampled threat still breaks a safety tie.
+      let loss = 0;
+      for (let i = 0; i < possibleHands.length; i++) {
+        if (canGoOut(possibleHands[i], previous)) loss += weights[i] ?? 1e-6;
+      }
+      return loss;
     });
     const fewestLosses = Math.min(...immediateLosses);
-    return options.filter((_, index) => immediateLosses[index] === fewestLosses);
+    return options.filter((_, index) => immediateLosses[index] <= fewestLosses + 1e-12);
   }
 
   function landlordOptions(options, counts, landlord, lead, hand) {
@@ -247,12 +273,12 @@ function createStrategy(rules) {
     if (next === landlord && batch?.hands.length && (counts[landlord] <= 6 || counts[landlord] === 8 || defendingPartner)) {
       const possible = batch.hands.map(hands => hands[landlord]);
       if (!batch.exact) possible.push(...finishingThreats(index, counts[landlord]));
-      options = limitImmediateExit(options, counts[index], lead, landlord, possible);
+      options = limitImmediateExit(options, counts[index], lead, landlord, possible, batch.weights);
     }
     // If passing survives the same immediate-loss filter, there is no
     // defensive gain from overtaking. Do not spend a bomb just to lead.
     if (defendingPartner && batch && options.includes(null)) return [null];
-    if (next === partner && batch?.exact && batch.hands.length && counts[partner] <= 5) {
+    if (next === partner && batch?.exact && batch.hands.length) {
       const feeds = options.filter(move => batch.hands.every(hands =>
         canGoOut(hands[partner], move?.combo ?? (lead?.player === partner ? null : lead?.combo))));
       if (feeds.length) return feeds;
@@ -264,7 +290,10 @@ function createStrategy(rules) {
     return strategyCandidates(hand).some(move => beats(move.combo, combo));
   }
 
-  // Declining a cheap single/pair against an opponent is weak evidence.
+  const REPLY_WIDTH = {single:1, pair:2, triple:3, tripleSingle:3, triplePair:3,
+    straight:1, pairStraight:2};
+
+  // Declining an affordable reply against an opponent is weak evidence.
   // Reconstruct cards played since the pass. Never exclude a possible deal.
   function likelihood(hands, observer) {
     const history = game.history || [];
@@ -275,12 +304,21 @@ function createStrategy(rules) {
       if (seat === observer) continue;
       if (played) ranks[seat].push(...played);
       if (!passed || (seat === game.landlord) === (owner === game.landlord)) continue;
-      if (passed.type !== 'single' && passed.type !== 'pair') continue;
+      const width = REPLY_WIDTH[passed.type];
+      if (!width) continue;
       const counts = new Uint8Array(18);
       for (const rank of ranks[seat]) counts[rank]++;
+      // Only discount a cheap natural reply that leaves existing groups
+      // intact. Never treat declining a bomb or an expensive split as proof.
+      const chain = passed.chain || 1;
+      const wing = passed.type === 'triplePair' ? 2 : passed.type === 'tripleSingle' ? 1 : 0;
+      if (wing && !counts.slice(3,15).includes(wing)) continue;
       for (let r = passed.main + 1; r <= 14; r++) {
-        if (counts[r] === passed.length) {
-          weight *= 1 - .25 / (1 + (history.length - 1 - i) / 12);
+        let length = 0;
+        while (length < chain && counts[r - length] === width) length++;
+        if (length === chain) {
+          const penalty = width === 3 || chain > 1 ? .15 : .25;
+          weight *= 1 - penalty / (1 + (history.length - 1 - i) / 12);
           break;
         }
       }
@@ -418,7 +456,7 @@ function createStrategy(rules) {
     return batch.hands.reduce((sum, h, i) => sum + (predicate(h, i) ? batch.weights[i] : 0), 0);
   }
 
-  function bombFinish(hand, options, counts, index, lead, landlord, opening) {
+  function bombFinish(hand, options, index, lead, landlord, opening) {
     if (hand.length <= 5) return null;
     if (lead && index !== landlord && lead.player !== landlord) {
       // Finish our own eight-card line if a partner covered the opening
@@ -427,20 +465,9 @@ function createStrategy(rules) {
           !['single','pair'].includes(opening.combo?.type) ||
           opening.combo.length + hand.length !== 8) return null;
     }
-    // The sole five-card bomb cannot be beaten. If a natural four was
-    // reserved as the counter, check whether the wild makes a second bomb.
-    const five = options.find(m => m.combo.type === 'doubleBomb' &&
+    // The sole five-card bomb cannot be beaten. Check before reserve filters.
+    return options.find(m => m.combo.type === 'doubleBomb' &&
       canGoOut(hand.filter(c => !m.cards.includes(c)), null));
-    if (five) return five;
-    if (hand.length === 8 && lead?.player === landlord && lead.combo.type === 'bomb' &&
-        counts[landlord] > 5 && hand.some(c => c.wild)) {
-      return options.find(m => {
-        if (m.combo.type !== 'bomb' || m.wildRank) return false;
-        const rest = hand.filter(c => !m.cards.includes(c));
-        return evaluatePlay(rest, autoWildRank(rest))?.type === 'bomb';
-      });
-    }
-    return null;
   }
 
   // The wild is in our five-card bomb. Before it comes back to us only
@@ -563,9 +590,9 @@ function createStrategy(rules) {
       let options = candidatesFor(hands[current]).filter(candidate => beats(candidate.combo, lead?.combo));
       if (!options.length && !lead) break;
       const counts = hands.map(hand => hand.length);
-      options = counterbombs(options, counts, current, lead, landlord);
-      move = bombFinish(hands[current], options, counts, current, lead, landlord);
+      move = bombFinish(hands[current], options, current, lead, landlord);
       if (move) continue;
+      options = counterbombs(options, counts, current, lead, landlord);
       const exit = options.find(candidate => candidate.cards.length === counts[current]);
       if (exit) {
         move = chooseFinish(exit, options, counts, current, lead, landlord, true);
@@ -737,14 +764,31 @@ function createStrategy(rules) {
     const winner = options.find(candidate => candidate.cards.length === hand.length);
     const counts = game.players.map(player => player.hand.length);
     const landlord = game.landlord;
+    const bombExit = bombFinish(hand, options, playerIndex, lead, landlord, game.history?.at(-3));
+    if (bombExit) {
+      // Four + four earns the same multiplier as five + triple. Only
+      // save the wild if the first four cannot be beaten.
+      if ((hand.length === 8 || hand.length === 9) && lead?.combo.type === 'bomb') {
+        const natural = options.find(m => m.combo.type === 'bomb' && !m.wildRank);
+        if (natural) {
+          const rest = hand.filter(c => !natural.cards.includes(c));
+          const seen = new Set([...game.playedIds, ...hand.map(c => c.id)]);
+          const closer = evaluatePlay(rest, autoWildRank(rest));
+          if (closer && bombStrength(closer) &&
+              !canReply(createDeck().filter(c => !seen.has(c.id)), natural.combo)) return natural;
+        }
+      }
+      return bombExit;
+    }
     options = counterbombs(options, counts, playerIndex, lead, landlord);
-    const bombExit = bombFinish(hand, options, counts, playerIndex, lead, landlord, game.history?.at(-3));
-    if (bombExit) return bombExit;
     if (winner) return chooseFinish(winner, options, counts, playerIndex, lead, landlord);
     if (partnerHasControl(counts, playerIndex, lead, landlord)) return null;
     const farmer = playerIndex !== landlord;
     const partner = farmer ? 3 - playerIndex - landlord : null;
     const closing = farmer && hand.length <= 8 && (!lead || lead.player === landlord);
+    const canFeed = farmer && nextPlayer(playerIndex) === partner && counts[partner] <= 8 &&
+      (!lead || lead.player === landlord) &&
+      (lead?.combo.length === counts[partner] || options.some(m => m.cards.length === counts[partner]));
     const tactical = farmer && (counts[landlord] <= 6 || counts[partner] <= 2);
     if (!tactical) {
       const finish = twoBombFinish(hand, options, counts, playerIndex, lead, landlord);
@@ -768,46 +812,42 @@ function createStrategy(rules) {
     // loss by just one turn and multiply it. Compare passing too, before
     // immediate-exit pruning. Already accrued stakes cancel on both sides.
     const risk = farmer && lead?.player === landlord && bombStrength(lead.combo) && counts[landlord] === 4;
-    const draw = buildModel(playerIndex);
+    const draw = buildModel(playerIndex, risk ? FOUR_CARD_LIMIT : 256);
     const samples = draw(budget === SEARCH_MS ? 32 : 12);
     if (risk && samples.hands.length) {
       const partnerNext = nextPlayer(playerIndex) === partner;
       if (partnerNext && samples.exact && samples.hands.every(h => canGoOut(h[partner], lead.combo))) return null;
-      // Four cards cannot beat a rocket or a five-card bomb.
-      const lock = options.find(m => m && bombStrength(m.combo) >= BOMB_RULES.rocket.strength &&
-        canGoOut(hand.filter(c => !m.cards.includes(c)), null));
+      // Classify every feasible four, including a wild completing a bomb.
+      // A pass can be fatal even when the four cannot beat an ordinary bomb.
+      const exits = samples.hands.map(h => {
+        const cards = h[landlord];
+        return evaluatePlay(cards, autoWildRank(cards));
+      });
+      const counters = options.filter(Boolean);
+      const safe = counters.filter(m => exits.every(exit => !beats(exit, m.combo)));
+      const lock = safe.find(m => canGoOut(hand.filter(c => !m.cards.includes(c)), null));
       if (lock) return lock;
-      // Only the holder of the wild can beat a rocket. Passing therefore
-      // gives the landlord a free lead even if our partner plays next.
-      if (lead.combo.type === 'rocket') {
-        const possible = samples.exact ? samples.hands.map(h => h[landlord])
-          : finishingThreats(playerIndex, 4);
-        const types = new Set(possible.map(cards => evaluatePlay(cards)?.type));
-        if (types.has('tripleSingle') && !types.has('bomb')) {
-          return options.find(move => move?.combo.type === 'doubleBomb');
-        }
-      }
-      const plays = (game.history || []).filter(e => e.played);
-      const stakes = {
-        landlordPlays: plays.filter(e => e.seat === landlord).length,
-        farmerPlayed: plays.some(e => e.seat !== landlord)
-      };
-      // A guaranteed handoff or a guaranteed two-play win takes precedence.
-      if (samples.exact) {
-        for (const move of options) {
-          if (!move || !canGoOut(hand.filter(c => !move.cards.includes(c)), null)) continue;
-          if (samples.hands.every(h => !canReply(h[landlord], move.combo))) return move;
-        }
-      }
+      const triple = exits.some(c => c?.type === 'tripleSingle');
+      const bomb = exits.some(c => c?.type === 'bomb');
+      // Only the holder of the wild can cover a rocket. Our partner cannot.
+      if (lead.combo.type === 'rocket' && triple && !bomb) return safe[0];
+      const forced = exits.every(Boolean) && (!partnerNext ||
+        samples.hands.every(h => !canReply(h[partner], lead.combo)));
+      if (forced && safe.length && !bomb) options = safe;
       const ranked = rankComputerMoves(options, counts, playerIndex, lead, landlord);
-      const deadline = started + Math.min(budget, searchBudget(playerIndex, counts, options, lead));
-      return searchMoves(ranked, samples, playerIndex, deadline, draw, stakes);
+      const limit = Math.min(budget, searchBudget(playerIndex, counts, options, lead));
+      if (samples.hands.length === 1 && limit >= 40 && counts.reduce((a,b) => a+b) <= 14) {
+        const solved = solveEndgame(samples.hands[0], ranked, playerIndex, started + limit / 2);
+        if (solved) return solved.move;
+      }
+      const deadline = started + limit;
+      return searchMoves(ranked, riskSample(samples, exits), playerIndex, deadline, draw, true);
     }
     options = farmer ? farmerOptions(options, counts, playerIndex, lead, landlord, samples)
       : landlordOptions(options, counts, landlord, lead, hand);
     if (options.length === 1) return options[0];
     const ranked = rankComputerMoves(options, counts, playerIndex, lead, game.landlord);
-    if (tactical) {
+    if (tactical || canFeed) {
       const next = nextPlayer(playerIndex);
       for (const entry of ranked) {
         const move = entry.move;
@@ -815,7 +855,7 @@ function createStrategy(rules) {
         if (!closing && move && bombStrength(move.combo) && samples.exact && samples.hands.length &&
             canGoOut(hand.filter(c => !move.cards.includes(c)), null) &&
             samples.hands.every(h => !canReply(h[landlord], move.combo))) entry.value += 160;
-        if (next === partner && samples.hands.length && counts[partner] <= 3) {
+        if (next === partner && samples.hands.length && counts[partner] <= 8) {
           const previous = move?.combo ?? (lead?.player === partner ? null : lead?.combo);
           const wins = probability(samples, h => canGoOut(h[partner], previous));
           entry.value += 110 * wins;
@@ -831,57 +871,123 @@ function createStrategy(rules) {
     const limit = Math.min(budget, searchBudget(playerIndex, counts, options, lead));
     if (limit <= 0 || !samples.hands.length) return ranked[0].move;
     // Only search perfect information when the public evidence determines all hands.
-    if (samples.exact && samples.hands.length === 1 && counts.reduce((a,b) => a+b) <= 10) {
-      const win = forcedWin(samples.hands[0], ranked, playerIndex, started + limit / 2);
-      if (win) return win.move;
+    const total = counts.reduce((a,b) => a+b);
+    const depthLimit = limit >= 200 && ranked.length <= 12 ? 14 : limit >= 40 ? 12 : 10;
+    if (samples.exact && samples.hands.length === 1 && total <= depthLimit) {
+      const solved = solveEndgame(samples.hands[0], ranked, playerIndex, started + limit / 2);
+      if (solved) return solved.move;
     }
     return searchMoves(ranked, samples, playerIndex, started + limit, draw);
   }
 
-  function forcedWin(initial, ranked, root, deadline) {
-    const memo = new Map();
+  function scoreContext() {
+    const plays = (game.history || []).filter(e => e.played);
+    return {
+      landlordPlays: plays.filter(e => e.seat === game.landlord).length,
+      farmerPlayed: plays.some(e => e.seat !== game.landlord)
+    };
+  }
+
+  // A signed result orders any win above any loss. The minimax value is
+  // relative to the current multiplier, so different paths share the cache.
+  function solveEndgame(initial, ranked, root, deadline) {
+    const memo = new Map(), moves = new Map();
     const timeout = Symbol();
     const ally = seat => (seat === game.landlord) === (root === game.landlord);
-    function visit(hands, seat, lead, move) {
+    const ranks = hand => hand.map(c => c.rank).sort().join(',');
+    function legal(hand) {
+      const key = hand.map(c => c.id).join(',');
+      if (moves.has(key)) return moves.get(key);
+      const choices = new Map();
+      // Enumerate unusual wings and split bombs as well as standard moves.
+      for (let mask = (1 << hand.length) - 1; mask; mask--) {
+        if (!(mask % 32) && performance.now() >= deadline) throw timeout;
+        const cards = hand.filter((_, i) => mask & (1 << i));
+        if (wouldStrandWild(hand, cards)) continue;
+        const wild = cards.some(c => c.wild);
+        for (let rank = wild ? 3 : 0; rank <= (wild ? 15 : 0); rank++) {
+          const combo = evaluatePlay(cards, rank, hand.length);
+          if (combo) choices.set([ranks(cards),combo.type,combo.main].join('/'), {cards, combo, wildRank:combo.wildRank});
+        }
+      }
+      const list = [...choices.values()];
+      moves.set(key, list);
+      return list;
+    }
+    function visit(hands, seat, lead, move, landlordPlays, farmerPlayed) {
       if (performance.now() >= deadline) throw timeout;
+      const factor = BOMB_RULES[move?.combo.type]?.factor ?? 1;
       if (move) {
-        if (move.cards.length === hands[seat].length) return ally(seat);
+        if (move.cards.length === hands[seat].length) {
+          const spring = seat === game.landlord ? !farmerPlayed : landlordPlays === 1;
+          return (ally(seat) ? 1 : -1) * factor * (spring ? 2 : 1);
+        }
+        if (seat === game.landlord) landlordPlays = Math.min(2, landlordPlays + 1);
+        else farmerPlayed = true;
         hands = hands.slice();
         hands[seat] = hands[seat].filter(c => !move.cards.includes(c));
         lead = { player: seat, combo: move.combo };
       }
       const next = nextPlayer(seat);
       if (lead?.player === next) lead = null;
-      const key = JSON.stringify([next, lead, hands.map(h => h.map(c => c.rank))]);
-      if (memo.has(key)) return memo.get(key);
-      const hand = hands[next];
-      const want = ally(next);
-      if (canGoOut(hand, lead?.combo)) return want;
-      // Enumerate subsets so even unusual wings and split bombs are considered.
-      for (let mask = 1; mask < (1 << hand.length) - 1; mask++) {
-        const cards = hand.filter((_, i) => mask & (1 << i));
-        if (wouldStrandWild(hand, cards)) continue;
-        const wild = cards.some(c => c.wild);
-        for (let rank = wild ? 3 : 0; rank <= (wild ? 15 : 0); rank++) {
-          const combo = evaluatePlay(cards, rank, hand.length);
-          if (beats(combo, lead?.combo) && visit(hands, next, lead, { cards, combo }) === want) {
-            memo.set(key, want);
-            return want;
-          }
+      const key = JSON.stringify([next, lead, hands.map(ranks), landlordPlays, farmerPlayed]);
+      if (!memo.has(key)) {
+        const maximize = ally(next);
+        let value = lead ? visit(hands, next, lead, null, landlordPlays, farmerPlayed)
+          : maximize ? -Infinity : Infinity;
+        for (const choice of legal(hands[next])) {
+          if (!beats(choice.combo, lead?.combo)) continue;
+          const score = visit(hands, next, lead, choice, landlordPlays, farmerPlayed);
+          value = maximize ? Math.max(value, score) : Math.min(value, score);
+        }
+        memo.set(key, value);
+      }
+      return factor * memo.get(key);
+    }
+    const {landlordPlays, farmerPlayed} = scoreContext();
+    let best, score = -Infinity;
+    try {
+      for (const entry of ranked) {
+        const value = visit(initial, root, game.lead, entry.move, landlordPlays, farmerPlayed);
+        if (value > score) {
+          best = entry;
+          score = value;
         }
       }
-      const result = lead ? visit(hands, next, lead, null) : !want;
-      memo.set(key, result);
-      return result;
-    }
-    try {
-      return ranked.find(({ move }) => visit(initial, root, game.lead, move));
+      return best;
     } catch (error) {
       if (error !== timeout) throw error;
+      // A completed winning line is safe even if another line timed out.
+      return score > 0 ? best : undefined;
     }
   }
 
-  function searchMoves(ranked, batch, index, deadline, draw, stakes = null) {
+  // Do not let the enumeration order decide which deals are simulated
+  // before timeout. Interleave posterior quantiles across exit classes.
+  function riskSample(batch, exits) {
+    if (batch.hands.length <= 96) {
+      const order = batch.hands.map((_,i) => i).sort((a,b) => batch.weights[b] - batch.weights[a]);
+      return {hands:order.map(i => batch.hands[i]), weights:order.map(i => batch.weights[i]), exact:true};
+    }
+    const group = i => exits[i]?.type === 'bomb' ? 2 : exits[i] ? 1 : 0;
+    const order = batch.hands.map((_,i) => i).sort((a,b) => group(a) - group(b));
+    const hands = Array(128);
+    let cumulative = 0, k = 0;
+    for (const i of order) {
+      cumulative += batch.weights[i];
+      while (k < hands.length && (k + .5) / hands.length <= cumulative) {
+        // Bit reversal keeps short prefixes spread over the distribution.
+        let slot = 0;
+        for (let n = 0; n < 7; n++) slot = slot * 2 + ((k >> n) & 1);
+        hands[slot ^ 1] = batch.hands[i];
+        k++;
+      }
+    }
+    return {hands, weights: hands.map(() => 1 / hands.length), exact:false};
+  }
+
+  function searchMoves(ranked, batch, index, deadline, draw, highRisk = false) {
+    const stakes = scoreContext();
     // Equivalent suits leave the same hand. Different kickers and wild ranks matter.
     const trials = [];
     const seen = new Set();
@@ -894,6 +1000,7 @@ function createStrategy(rules) {
     if (trials.length === 1) return trials[0];
 
     const wins = trials.map(() => 0);
+    const points = trials.map(() => 0);
     let completed = 0;
     let exhausted = false;
     const cache = new Map();
@@ -904,7 +1011,7 @@ function createStrategy(rules) {
     };
     // Even the no-search fallback compares one bounded batch for this
     // rare, high-stakes decision. All alternatives see identical deals.
-    const fallback = stakes && deadline <= performance.now();
+    const fallback = highRisk && deadline <= performance.now();
     if (fallback) deadline = performance.now() + 65;
     search: while (performance.now() < deadline) {
       for (const [sampleIndex, sample] of batch.hands.entries()) {
@@ -916,17 +1023,20 @@ function createStrategy(rules) {
           outcomes.push(result);
         }
         const weight = batch.weights[sampleIndex] * batch.hands.length;
-        outcomes.forEach((outcome, i) => { wins[i] += outcome * weight; });
+        outcomes.forEach((outcome, i) => {
+          wins[i] += (outcome > 0 ? 1 : outcome < 0 ? 0 : .5) * weight;
+          points[i] += outcome * weight;
+        });
         completed++;
         if (cache.size > 512) cache.clear();
       }
-      if (fallback || (stakes && completed >= 96)) break;
+      if (fallback || (highRisk && completed >= 96)) break;
       if (batch.exact) {
         exhausted = true;
         break;
       }
       // Stop early when one move has a clear lead over all alternatives.
-      if (!stakes && completed >= 32) {
+      if (!highRisk && completed >= 32) {
         const [first, second] = [...wins].sort((a, b) => b - a);
         if (first - second > 3 * Math.sqrt(completed)) break;
         if (wins.every(score => score >= completed - 1e-8 || score === 0)) break;
@@ -935,29 +1045,33 @@ function createStrategy(rules) {
       batch = draw(32);
       if (!batch.hands.length) break;
     }
-    if (stakes) {
+    if (highRisk) {
       const pass = trials.indexOf(null);
-      if (!completed || (pass >= 0 && wins[pass] >= Math.max(...wins) - 1e-9)) return null;
-      return trials[wins.indexOf(Math.max(...wins))];
+      if (!completed) return pass >= 0 ? null : trials[0];
+      // A single high multiplier in a partial rollout must not overturn
+      // a move that won every compared deal.
+      const compared = batch.weights.slice(0,completed).reduce((a,b) => a+b,0) * batch.hands.length;
+      const perfect = wins.some(n => n >= compared - 1e-9);
+      const scores = points.map((p,i) => perfect && wins[i] < compared - 1e-9 ? -Infinity : p);
+      if (pass >= 0 && scores[pass] >= Math.max(...scores) - 1e-9) return null;
+      return trials[scores.indexOf(Math.max(...scores))];
     }
-    return pickMove(trials, wins, completed, exhausted);
-  }
-
-  function pickMove(trials, wins, completed, exact) {
+    if (!completed) return trials[0];
+    // Do not trade away a perfect record or a clear win-rate advantage.
+    // Use expected points for ties and close estimates with enough samples.
     const bestWins = Math.max(...wins);
-    let best = trials[wins.indexOf(bestWins)];
-    if (!best || !bombStrength(best.combo) || game.lead?.player !== game.landlord) return best;
-
-    // Keep a stronger counterbomb when sampled win rates are within two points.
-    // Only accept ties in exhaustive searches or when a bomb could end the game.
-    const landlordCount = game.players[game.landlord].hand.length;
-    const margin = exact || landlordCount <= 5 ? 0 : completed * .02;
+    let best = wins.indexOf(bestWins);
+    // A single lucky rollout can give an early bomb a huge payout.
+    // Keep the tactical order until we have a representative comparison.
+    if (!exhausted && completed < 32) return trials[best];
+    const margin = exhausted || bestWins >= completed - 1e-9 ? 1e-9 : completed * .01;
     for (let i = 0; i < trials.length; i++) {
-      const move = trials[i];
-      if (!move || !bombStrength(move.combo) || bestWins - wins[i] > margin) continue;
-      if (beats(best.combo, move.combo)) best = move;
+      if (bestWins - wins[i] > margin) continue;
+      const spendsBomb = trials[i] && bombStrength(trials[i].combo) > (trials[best] ? bombStrength(trials[best].combo) : 0);
+      if (spendsBomb && !exhausted && (completed < 64 || wins[i] < bestWins)) continue;
+      if (points[i] > points[best] + 1e-9) best = i;
     }
-    return best;
+    return trials[best];
   }
 
   return { decide, inferHands, shouldAIClaimLandlord, preferIntactBombs, spendsReserve, SEARCH_MS, BID_SEARCH_MS };

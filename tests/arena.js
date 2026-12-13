@@ -1,10 +1,12 @@
-// node tests/arena.js [deals] [ms per decision] [first seed] [compare|self|paired|search|landlord|memory|wild]
+// node tests/arena.js [deals] [ms per decision] [first seed] [compare|self|paired|search|landlord|memory|wild|farmers-v1|landlord-v1]
 const assert = require('node:assert/strict');
 const engine = require('../game');
 const { publicView } = require('./positions');
 const [deals = 1000, budget = 0, start = 1, mode = 'compare'] = process.argv.slice(2);
 function controlFor(mode) {
   switch (mode) {
+    case 'farmers-v1':
+    case 'landlord-v1': return require('./control').beforeAudit();
     case 'landlord': return require('./control').landlordControl();
     case 'wild': return require('./control').wildControl();
     case 'memory': return require('./control').memoryControl();
@@ -15,6 +17,7 @@ function controlFor(mode) {
     default: throw Error('Unknown arena mode: ' + mode);
   }
 }
+const compareSolo = mode === 'landlord' || mode === 'landlord-v1';
 const singles = process.env.SINGLES;
 if (singles && (mode !== 'landlord' || !['kq','mixed'].includes(singles))) {
   throw Error('Use SINGLES=kq or SINGLES=mixed with landlord mode');
@@ -48,8 +51,8 @@ function finishes(hand, previous) {
   return engine.beats(engine.evaluatePlay(hand, engine.autoWildRank(hand, previous)), previous);
 }
 function play(deck, landlord, policy, data, seed, variant, trace) {
-  const farmers = mode === 'landlord' ? baseline : policy;
-  const solo = mode === 'landlord' ? policy : baseline;
+  const farmers = compareSolo ? baseline : policy;
+  const solo = compareSolo ? policy : baseline;
   const bottom = singles ? deck.bottom : deck.slice(51);
   const players = singles ? deck.players.map(p => ({hand: [...p.hand]})) : [0,1,2].map(i => {
     const hand = deck.slice(i*17, i*17+17);
@@ -113,7 +116,8 @@ function play(deck, landlord, policy, data, seed, variant, trace) {
         m.combo.type === 'bomb' && !m.wildRank && engine.beats(m.combo, lead.combo));
       if (natural.length) data.naturalCounters++;
       if (move?.wildRank && natural.length) {
-        data.wastedWild++;
+        const rest = hand.filter(c => !move.cards.includes(c));
+        if (move.combo.type !== 'doubleBomb' || !finishes(rest, null)) data.wastedWild++;
       }
     }
     if (farmer && next === landlord && lead && finishes(players[next].hand, previous)) {
@@ -195,12 +199,11 @@ function play(deck, landlord, policy, data, seed, variant, trace) {
       assert.deepEqual(engine.evaluatePlay(cards, wildRank, hand.length), combo);
       assert.ok(engine.beats(combo, lead?.combo));
       players[seat].hand = hand.filter(c => !cards.includes(c));
-      for (const c of cards) state.playedIds.add(c.id);
+      engine.recordPlay(state, seat, cards, combo);
       if (!farmer && engine.BOMB_RULES[combo.type] && players[seat].hand.length === 4) {
         data.bombFour++;
         if (engine.evaluatePlay(players[seat].hand,engine.autoWildRank(players[seat].hand))?.type === 'bomb') data.bombBehind++;
       }
-      state.history.push({seat, combo, ids:cards.map(c => c.id), played:cards.map(c => c.rank)});
       state.lead = {player:seat, combo};
       if (out) {
         if (!farmer && countered) data.countersLost++;
@@ -218,7 +221,7 @@ function play(deck, landlord, policy, data, seed, variant, trace) {
         data.landlordWins += Number(!farmer);
         data.wins += Number(farmer);
         if (mode === 'wild') return farmer === (holder !== landlord);
-        return mode === 'landlord' ? !farmer : farmer;
+        return compareSolo ? !farmer : farmer;
       }
     } else {
       assert.ok(lead, 'illegal pass');

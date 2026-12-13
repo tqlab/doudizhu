@@ -421,13 +421,13 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 }
 .joker-emblem {
   position: absolute; inset: 14% 15% 5% 16%;
-  background: center / contain no-repeat url("assets/jester.svg");
+  background: center / contain no-repeat url("assets/jester.svg?v=db991ee018");
   pointer-events: none;
 }
 .small-joker .joker-emblem { filter: grayscale(1) contrast(1.12); }
 .playing-card.wild-card {
   color: #c7101b;
-  background: #fffefb url("assets/wild-card.svg") center / 100% 100% no-repeat;
+  background: #fffefb url("assets/wild-card.svg?v=16d3280727") center / 100% 100% no-repeat;
 }
 .playing-card.wild-card .corner-rank:not(:empty) {
   top: 0; left: 0; padding: .06em .12em .09em .08em; border-radius: 5px 0 6px;

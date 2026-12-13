@@ -183,3 +183,40 @@ test('keep the stakes comparison for disconnected singles when the threat is amb
     assert.equal(decide(view([9,10,14,14],2),seat,65),null);
   }
 });
+
+test('take four with two pairs if public history forces the landlord to hold four twos', () => {
+  const state = replay(2, [
+    [3,3,16,17,15,15,15,15,14,14,14,5,6,8,9,10,11,12,13,10,11],
+    [7,7,7,7,0,5,6,8,9,10,11,12,13,14,5,6,12],
+    [4,4,4,4,3,3,5,6,8,9,10,11,12,13,8,9,13]
+  ], [[15,15,15,15],[7,7,7,7,0,6,6,5],[8,9,10,13]], [16,17]);
+  state.lead = null;
+  // No unplayed bottom cards. Only the unseen twos can account for
+  // the landlord's guaranteed natural bomb in the initial deal.
+  assert.ok(state.bottom.every(c => state.playedIds.has(c.id)));
+  assert.equal(inferHands(state,2).hands.length,1);
+  assert.equal(decide(state,2,0).combo.type,'fourTwoPairs');
+  state.history = [];
+  // Losing the history no longer makes the line safe: four twos remain possible.
+  assert.ok(inferHands(state,2).hands.length > 1);
+  assert.equal(decide(state,2,0).combo.type,'fourTwoPairs');
+});
+
+test('three spent twos prove the remaining two cannot be part of a higher pair', () => {
+  const state = replay(2, [
+    [3,3,16,17,15,15,15,15,14,14,14,5,6,8,9,10,11,12,13,10,11],
+    [7,7,7,7,0,5,6,8,9,10,11,12,13,14,5,6,12],
+    [4,4,4,4,3,3,5,6,8,9,10,11,12,13,8,9,13]
+  ], [[15,13],[7,7,7,7,0,6,6,5],[8,9,10,13]], [16,17]);
+  state.lead = null;
+  // The guaranteed initial four forces the last two into the landlord's hand.
+  const batch = inferHands(state,2);
+  assert.ok(batch.exact && batch.hands.length > 0);
+  assert.ok(batch.hands.every(h => h[0].some(c => c.rank === 15)));
+  assert.equal(decide(state,2,0).combo.type,'pair');
+  // Without ownership history a pair of kings remains possible, but both
+  // jokers were played, so a single is safe.
+  state.history = [];
+  assert.ok(inferHands(state,2).hands.some(h => h[0].every(c => c.rank === 13)));
+  assert.equal(decide(state,2,0).combo.type,'single');
+});

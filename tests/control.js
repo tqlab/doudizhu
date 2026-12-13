@@ -1,7 +1,7 @@
 // Freeze both the rules and policy of the pre-tuning control.
 const { execFileSync } = require('node:child_process');
-function read(name, strategy) {
-  const source = execFileSync('git', ['show', '17025ba:' + name], { encoding: 'utf8' });
+function read(revision, name, strategy) {
+  const source = execFileSync('git', ['show', revision + ':' + name], { encoding: 'utf8' });
   const mod = { exports: {} };
   new Function('module', 'require', source)(mod, id => {
     if (id !== './strategy') throw Error(id);
@@ -9,4 +9,8 @@ function read(name, strategy) {
   });
   return mod.exports;
 }
-module.exports = read('game.js', read('strategy.js'));
+function load(revision) {
+  return read(revision, 'game.js', read(revision, 'strategy.js'));
+}
+module.exports = load('17025ba');
+module.exports.landlordControl = () => load('63bf51e');

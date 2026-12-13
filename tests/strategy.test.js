@@ -195,3 +195,53 @@ test('do not upgrade a lower four when a different natural four beats the landlo
     assert.equal(move.wildRank, null);
   }
 });
+
+test('landlord with K and Q takes the first beatable single at every search budget', () => {
+  for (const rank of [3,4,5]) {
+    const hands = [[13,12],[4,5,7,4].slice(rank - 3),[6,14,8,10,10,11,12,9]];
+    const state = publicView(position(hands, [rank], 1), 0);
+    for (const budget of [0,65,2400]) {
+      const move = decide(state, 0, budget);
+      assert.equal(move?.combo.type, 'single');
+      assert.ok([12,13].includes(move.combo.main));
+    }
+  }
+});
+
+test('zero-budget fallback covers a three across all loose rank combinations and seats', () => {
+  for (let low = 3; low <= 16; low++) {
+    for (let high = low + 1; high <= 17; high++) {
+      if (low === 16) continue; // both jokers form a rocket
+      for (let seat = 0; seat < 3; seat++) {
+        const state = position([[high,low],[6,7],[8,9]], [3], 1, 0);
+        [state.players[0],state.players[seat]] = [state.players[seat],state.players[0]];
+        state.landlord = seat;
+        state.lead.player = (seat + 1) % 3;
+        const move = decide(publicView(state, seat), seat, 0);
+        assert.equal(move?.combo.type, 'single');
+        assert.ok(move.combo.main > 3);
+      }
+    }
+  }
+});
+
+test('landlord blocks a reported single with K, and cannot answer an ace with K/Q', () => {
+  for (const [last, expected] of [[[3],13],[[12],13],[[14],undefined],[[6,6],undefined]]) {
+    const state = publicView(position([[13,12],[6,7],[10]], last, 1), 0);
+    assert.equal(decide(state, 0, 65)?.combo.main, expected);
+  }
+});
+
+test('landlord retains immediate exits with a pair, wild pair or rocket', () => {
+  for (const [hand, last, type] of [
+    [[12,12],[6,6],'pair'], [[0,12],[6,6],'pair'], [[16,17],[6],'rocket']
+  ]) {
+    const state = publicView(position([hand,[7,8],[9,10]], last, 1), 0);
+    assert.equal(decide(state, 0, 65)?.combo.type, type);
+  }
+});
+
+test('when only K can beat 7, search may keep it to regain the lead for 3', () => {
+  const state = publicView(position([[13,3],[10,13,7],[14,12,12]], [7], 1), 0);
+  assert.equal(decide(state, 0, 2400), null);
+});

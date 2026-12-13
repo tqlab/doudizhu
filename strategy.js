@@ -128,7 +128,14 @@ function createStrategy(rules) {
     return options.filter((_, index) => immediateLosses[index] === fewestLosses);
   }
 
-  function landlordOptions(options, counts, landlord, lead) {
+  function landlordOptions(options, counts, landlord, lead, hand) {
+    // Take a low single when either card can cover it. If only the higher
+    // card can play, passing may preserve the only way to regain the lead.
+    // A pair, wild pair or rocket can go out together and is exempt.
+    if (lead?.combo.type === 'single' && hand.length === 2 &&
+        !canGoOut(hand, null) && hand.every(card => card.rank > lead.combo.main)) {
+      options = options.filter(Boolean);
+    }
     if (!counts.some((count, seat) => seat !== landlord && count === 1)) return options;
     if (lead && lead.combo.type !== 'single') return options;
 
@@ -421,7 +428,7 @@ function createStrategy(rules) {
       const replies = computerOptions(hands[current], options, counts, current, lead, landlord, jokersLeft === 0);
       if (lead) replies.push(null);
       const choices = current === landlord
-        ? landlordOptions(replies, counts, landlord, lead)
+        ? landlordOptions(replies, counts, landlord, lead, hands[current])
         : farmerOptions(replies, counts, current, lead, landlord);
       move = rankComputerMoves(choices, counts, current, lead, landlord)[0].move;
     }
@@ -584,7 +591,7 @@ function createStrategy(rules) {
 
     const samples = sampleHiddenHands(playerIndex, budget === SEARCH_MS ? 32 : 12);
     options = farmer ? farmerOptions(options, counts, playerIndex, lead, landlord, samples)
-      : landlordOptions(options, counts, landlord, lead);
+      : landlordOptions(options, counts, landlord, lead, hand);
     if (options.length === 1) return options[0];
     const ranked = rankComputerMoves(options, counts, playerIndex, lead, game.landlord);
     if (tactical) {

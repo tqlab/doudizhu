@@ -184,7 +184,7 @@ function createStrategy(rules) {
   // feasibility against unplayed bottom cards without changing rollout weights.
   function finishingThreats(observer, size) {
     const freeLead = game.lead?.player === game.landlord;
-    if (!freeLead && ![1, 2, 4, 5].includes(size)) return [];
+    if (!freeLead && game.lead?.combo.length !== size && ![1, 2, 4, 5].includes(size)) return [];
     const seen = new Set([...game.playedIds, ...game.players[observer].hand.map(c => c.id)]);
     const unseen = createDeck().filter(c => !seen.has(c.id));
     const fixed = game.bottom.filter(c => !seen.has(c.id));
@@ -200,6 +200,14 @@ function createStrategy(rules) {
           .sort((a,b) => Number(fixedIds.has(b.id)) - Number(fixedIds.has(a.id)));
         if (group.length >= size) threats.push(group.slice(0, size));
         if (wild.length && group.length >= size - 1) threats.push(group.slice(0, size - 1).concat(wild));
+      }
+    }
+    // Include rare pair attachments when a sample misses a possible finish.
+    if ((size === 5 || size === 8) && (freeLead || game.lead?.combo.length === size)) {
+      const type = size === 5 ? 'triplePair' : 'fourTwoPairs';
+      const pool = [...fixed, ...unseen.filter(c => !fixedIds.has(c.id))];
+      for (const move of strategyCandidates(pool)) {
+        if (move.combo.type === type) threats.push(move.cards);
       }
     }
     // A second pass returns the lead. A rare triple with a kicker or four
@@ -236,7 +244,7 @@ function createStrategy(rules) {
     const partner = 3 - index - landlord;
     const defendingPartner = lead?.player === partner;
     if (partnerHasControl(counts, index, lead, landlord)) return [null];
-    if (next === landlord && batch?.hands.length && (counts[landlord] <= 6 || defendingPartner)) {
+    if (next === landlord && batch?.hands.length && (counts[landlord] <= 6 || counts[landlord] === 8 || defendingPartner)) {
       const possible = batch.hands.map(hands => hands[landlord]);
       if (!batch.exact) possible.push(...finishingThreats(index, counts[landlord]));
       options = limitImmediateExit(options, counts[index], lead, landlord, possible);
@@ -544,7 +552,7 @@ function createStrategy(rules) {
     const intact = options.filter(({ cards, combo }) => {
       if (cards.length === hand.length || bombStrength(combo)) return true;
       // A triple plus the wild is also a bomb, even when played with wings.
-      if (combo.type === 'fourTwo' && combo.wildRank === combo.main) return false;
+      if ((combo.type === 'fourTwo' || combo.type === 'fourTwoPairs') && combo.wildRank === combo.main) return false;
       return !cards.some(card => counts[card.rank] === 4 || (hasRocket && card.joker));
     });
     return intact.length ? intact : options;
@@ -710,7 +718,7 @@ function createStrategy(rules) {
       const reserveWild = !lead && hand.some(c => c.wild) && opponentsHaveLongHands(counts, playerIndex, landlord);
       options = closing ? options.filter(move => {
         if (preferred.includes(move)) return true;
-        if (reserveWild && ['fourTwo','tripleSingle'].includes(move.combo.type)) return false;
+        if (reserveWild && ['fourTwo','fourTwoPairs','tripleSingle','triplePair'].includes(move.combo.type)) return false;
         return canGoOut(hand.filter(c => !move.cards.includes(c)), null);
       }) : preferred;
     }

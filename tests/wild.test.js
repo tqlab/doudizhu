@@ -42,7 +42,7 @@ test('do not spend the five-card bomb to overtake a partner with a safe lead', (
 });
 
 test('keep the triple and wild together when shedding spare pairs or singles', () => {
-  for (const rest of [[3,7,9],[8,8,3,3]]) {
+  for (const rest of [[3,7,9],[8,8,3,5]]) {
     const state = view([0,12,12,12,...rest]);
     for (const budget of [0,65]) {
       const move = decide(state,1,budget);

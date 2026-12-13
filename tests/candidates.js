@@ -16,10 +16,14 @@ const hands = Array.from({length: 1000}, (_, i) =>
   [wild, ...control.shuffle(natural, random).slice(0, 1 + i % 20)]);
 for (const hand of hands) {
   for (const mode of modes) {
-    assert.deepEqual(current.generateCandidates(hand, mode), control.generateCandidates(hand, mode));
+    // The historical rules only allowed bare triples as the final hand.
+    const legacy = current.generateCandidates(hand, mode).filter(({combo}) =>
+      combo.type !== 'triplePair' && combo.type !== 'fourTwoPairs' &&
+      (combo.type !== 'triple' || hand.length === 3));
+    assert.deepEqual(legacy, control.generateCandidates(hand, mode));
   }
 }
-console.log('3000 candidate lists matched, including card IDs, wild ranks and order.');
+console.log('3000 legacy candidate lists matched, including card IDs, wild ranks and order.');
 for (const [name, engine] of [['control', control], ['current', current]]) {
   const start = performance.now();
   for (const hand of hands) {

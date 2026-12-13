@@ -9,8 +9,8 @@
   ];
   const RANK_LABELS = { 3: '3', 4: '4', 5: '5', 6: '6', 7: '7', 8: '8', 9: '9', 10: '10', 11: 'J', 12: 'Q', 13: 'K', 14: 'A', 15: '2', 16: '小王', 17: '大王' };
   const TYPE_LABELS = {
-    single: '单张', pair: '对子', triple: '三张', tripleSingle: '三带一',
-    straight: '顺子', pairStraight: '连对', airplane: '飞机', fourTwo: '四带二',
+    single: '单张', pair: '对子', triple: '三张', tripleSingle: '三带一', triplePair: '三带对',
+    straight: '顺子', pairStraight: '连对', airplane: '飞机', fourTwo: '四带二', fourTwoPairs: '四带两对',
     bomb: '炸弹', rocket: '王炸', doubleBomb: '五张炸弹'
   };
   const BOMB_RULES = {
@@ -202,8 +202,14 @@
     if (total === 4 && values.includes(4)) return combo('bomb', ranks.find(rank => counts.get(rank) === 4));
     if (total === 1) return combo('single', ranks[0]);
     if (total === 2 && values.includes(2)) return combo('pair', ranks[0]);
-    if (total === 3 && total === handSize && values.includes(3)) return combo('triple', ranks[0]);
+    if (total === 3 && values.includes(3)) return combo('triple', ranks[0]);
     if (total === 4 && values.includes(3)) return combo('tripleSingle', ranks.find(rank => counts.get(rank) === 3));
+    if (total === 5 && values.includes(3) && values.includes(2)) {
+      return combo('triplePair', ranks.find(rank => counts.get(rank) === 3));
+    }
+    if (total === 8 && values.includes(4) && values.filter(n => n === 2).length === 2) {
+      return combo('fourTwoPairs', ranks.find(rank => counts.get(rank) === 4));
+    }
     if (total >= 5 && values.every(count => count === 1) && isConsecutive(ranks)) return combo('straight', ranks[ranks.length - 1], total);
     if (total >= 6 && total % 2 === 0 && values.every(count => count === 2) && isConsecutive(ranks)) return combo('pairStraight', ranks[ranks.length - 1], total / 2);
 
@@ -249,7 +255,7 @@
       });
       return candidates[0].rank;
     }
-    const typePriority = { single: 1, pair: 2, triple: 3, tripleSingle: 4, fourTwo: 6, straight: 8, pairStraight: 8, airplane: 9, bomb: 10, rocket: 11, doubleBomb: 12 };
+    const typePriority = { single: 1, pair: 2, triple: 3, tripleSingle: 4, triplePair: 5, fourTwo: 6, fourTwoPairs: 7, straight: 8, pairStraight: 8, airplane: 9, bomb: 10, rocket: 11, doubleBomb: 12 };
     candidates.sort((a, b) => typePriority[b.combo.type] - typePriority[a.combo.type] || b.combo.chain - a.combo.chain || b.combo.main - a.combo.main);
     return candidates[0].rank;
   }
@@ -312,6 +318,22 @@
       }
     };
 
+    // Unlike consecutive pairs, attached pairs may include twos.
+    const pairs = ranks.filter(rank => groups.get(rank).length >= 2);
+    const addPairWings = (core, rank, count) => {
+      for (let i = 0; i < pairs.length; i++) {
+        if (pairs[i] === rank) continue;
+        const first = groups.get(pairs[i]).slice(0, 2);
+        if (count === 1) {
+          add([...core, ...first]);
+          continue;
+        }
+        for (let j = i + 1; j < pairs.length; j++) {
+          if (pairs[j] !== rank) add([...core, ...first, ...groups.get(pairs[j]).slice(0, 2)]);
+        }
+      }
+    };
+
     for (const rank of ranks) {
       const group = groups.get(rank);
       if (!wildRank) add(group.slice(0, 1));
@@ -320,12 +342,14 @@
         const triple = group.slice(0, 3);
         add(triple);
         addSingleWings(triple, [rank], 1);
+        addPairWings(triple, rank, 1);
       }
       if (group.length >= 4) {
         const four = group.slice(0, 4);
         add(four);
         if (group.length === 5) add(group);
         addSingleWings(four, [rank], 2);
+        addPairWings(four, rank, 2);
       }
     }
 
@@ -338,7 +362,7 @@
         add(sequence.map(rank => groups.get(rank)[0]));
       }
     }
-    const pairRanks = chainRanks.filter(rank => groups.get(rank).length >= 2);
+    const pairRanks = pairs.filter(rank => rank <= 14);
     for (let start = 0; start < pairRanks.length; start++) {
       for (let end = start + 2; end < pairRanks.length; end++) {
         const sequence = pairRanks.slice(start, end + 1);
@@ -390,7 +414,7 @@
 
   function needsWing(handSize, combo) {
     if (!combo || handSize <= combo.length) return false;
-    return combo.type === 'triple' || (combo.type === 'airplane' && combo.attachment === 'none');
+    return combo.type === 'airplane' && combo.attachment === 'none';
   }
 
   function wouldStrandWild(hand, cards) {
@@ -1361,11 +1385,7 @@
   }
 
   function showWingRule(combo) {
-    if (combo.type === 'airplane') {
-      setStatus(`飞机需要带 ${combo.chain} 张`, '每组三张带一张单牌，只有一次出完手牌时可以不带', '×');
-      return;
-    }
-    setStatus('三张需要带一张', '只有最后一手才能三张不带', '×');
+    setStatus(`飞机需要带 ${combo.chain} 张`, '每组三张带一张单牌，只有一次出完手牌时可以不带', '×');
   }
 
   function submitHumanPlay() {

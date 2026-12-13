@@ -11,6 +11,11 @@ function counterPosition(seat, extras) {
     [7,7,7,7,0,5,6,8,9,10,11,12,13,14,5,6,12],
     [4,4,4,4,16,17,5,6,8,9,10,11,12,13,8,9,13]
   ];
+  const left = [[15,15,15,15], [7,7,7,7,0,...extras], [16,17,10]];
+  return replay(seat, original, left, [3,3,3,3]);
+}
+
+function replay(seat, original, left, last) {
   const deck = createDeck();
   const take = (pool, rank) => {
     const index = pool.findIndex(c => c.rank === rank);
@@ -19,7 +24,6 @@ function counterPosition(seat, extras) {
   };
   const initial = original.map(list => list.map(rank => take(deck, rank)));
   const bottom = [5,6,8,9].map(r => initial[0].find(c => c.rank === r));
-  const left = [[15,15,15,15], [7,7,7,7,0,...extras], [16,17,10]];
   if (seat === 2) {
     [initial[1],initial[2]] = [initial[2],initial[1]];
     [left[1],left[2]] = [left[2],left[1]];
@@ -33,9 +37,9 @@ function counterPosition(seat, extras) {
     state.history.push({seat, combo, ids, played: cards.map(c => c.rank)});
     state.lead = {player:seat, combo};
   }
-  const threes = initial[0].splice(0,4);
+  const lead = last.map(r => take(initial[0], r));
   initial.forEach((cards,i) => cards.forEach(c => log(i,[c])));
-  log(0, threes);
+  log(0, lead);
   if (seat === 1) state.history.push({seat:2, passed:state.lead.combo, owner:0});
   return publicView(state,seat);
 }
@@ -120,5 +124,62 @@ test('a spent natural four cannot be assigned again after being split over sever
       for (const c of deal[seat]) counts[c.rank]++;
       assert.ok([1,2].includes(counts.filter(n => n === 4).length));
     }
+  }
+});
+
+for (const seat of [1,2]) {
+  test('counter the rocket when a triple with a kicker can finish but a four is impossible, seat ' + seat, () => {
+    const state = replay(seat, [
+      [3,3,3,3,16,17,14,14,14,5,6,8,9,10,11,12,13,10,11,15,15],
+      [7,7,7,7,0,5,6,8,9,10,11,12,13,14,5,6,12],
+      [4,4,4,4,15,15,5,6,8,9,10,11,12,13,8,9,13]
+    ], [[14,14,14,13],[7,7,7,7,0,5,9,12],[8,10,11]], [16,17]);
+    const batch = inferHands(state,seat);
+    assert.ok(batch.exact);
+    const possible = batch.hands.map(h => evaluatePlay(h[0])?.type);
+    assert.ok(possible.includes('tripleSingle'));
+    assert.ok(possible.includes(undefined));
+    assert.ok(!possible.includes('bomb'));
+    for (const budget of [0,65,2400]) {
+      assert.equal(decide(state,seat,budget)?.combo.type,'doubleBomb');
+    }
+  });
+}
+
+test('detect a possible triple even outside the sampled hands after a rocket', () => {
+  const state = publicView(position([[14,14,14,9],[6,6,6,6,0,3,5,8],
+    [3,4,5,7,8,10,11,12,13,15]], [16,17],0,0),1);
+  assert.equal(inferHands(state,1).exact,false);
+  assert.equal(decide(state,1,0)?.combo.type,'doubleBomb');
+});
+
+test('block a possible triple across all 312 seat and rank combinations', () => {
+  for (const seat of [1,2]) {
+    for (let triple = 3; triple <= 15; triple++) {
+      for (let four = 3; four <= 15; four++) {
+        if (triple === four) continue;
+        const [a,b,c,d,e,f,g] = Array.from({length:13}, (_,i) => i+3)
+          .filter(rank => rank !== triple && rank !== four);
+        const hand = [four,four,four,four,0,a,b,c];
+        const rest = [triple,triple,triple,d];
+        const partner = [e,f,g];
+        const ranks = seat === 1 ? [rest,hand,partner] : [rest,partner,hand];
+        const state = publicView(position(ranks,[16,17],0,0),seat);
+        assert.equal(decide(state,seat,0)?.combo.type,'doubleBomb');
+      }
+    }
+  }
+});
+
+test('keep the stakes comparison for disconnected singles when the threat is ambiguous or excluded', () => {
+  for (const seat of [1,2]) {
+    const hand = [6,6,6,6,0,3,5,8];
+    const partner = [14,11,12];
+    const view = (rest, known) => publicView(position(
+      seat === 1 ? [rest,hand,partner] : [rest,partner,hand], [16,17],0,known),seat);
+    // Four aces are still possible.
+    assert.equal(decide(view([14,14,14,9],0),seat,65),null);
+    // Two fixed bottom cards prevent the unseen triple from fitting.
+    assert.equal(decide(view([9,10,14,14],2),seat,65),null);
   }
 });

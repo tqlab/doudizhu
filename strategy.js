@@ -653,6 +653,16 @@ function createStrategy(rules) {
       const lock = options.find(m => m && bombStrength(m.combo) >= BOMB_RULES.rocket.strength &&
         canGoOut(hand.filter(c => !m.cards.includes(c)), null));
       if (lock) return lock;
+      // Only the holder of the wild can beat a rocket. Passing therefore
+      // gives the landlord a free lead even if our partner plays next.
+      if (lead.combo.type === 'rocket') {
+        const possible = samples.exact ? samples.hands.map(h => h[landlord])
+          : finishingThreats(playerIndex, 4);
+        const types = new Set(possible.map(cards => evaluatePlay(cards)?.type));
+        if (types.has('tripleSingle') && !types.has('bomb')) {
+          return options.find(move => move?.combo.type === 'doubleBomb');
+        }
+      }
       const plays = (game.history || []).filter(e => e.played);
       const stakes = {
         landlordPlays: plays.filter(e => e.seat === landlord).length,

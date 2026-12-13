@@ -673,14 +673,16 @@
     display.classList.toggle('hidden', !seconds);
     if (turnClock?.game === game && turnClock.phase === game.phase && turnClock.player === game.current) return;
     window.clearTimeout(clockTimer);
-    turnClock = seconds ? { game, phase: game.phase, player: game.current, deadline: Date.now() + seconds * 1000 } : null;
+    // Keep the full decision time available after the previous action settles.
+    const wait = game.phase === 'playing' ? Math.max(0, game.actionReadyAt - performance.now()) : 0;
+    turnClock = seconds ? { game, phase: game.phase, player: game.current, deadline: Date.now() + wait + seconds * 1000 } : null;
     if (turnClock) tickTurnClock(turnClock);
   }
 
   function tickTurnClock(clock) {
     if (clock !== turnClock) return;
     const remaining = clock.deadline - Date.now();
-    const seconds = Math.ceil(remaining / 1000);
+    const seconds = Math.min(TURN_SECONDS[clock.phase], Math.ceil(remaining / 1000));
     updateText(elements['turn-countdown'], `${Math.max(0, seconds)} 秒`);
     if (remaining <= 0) {
       window.clearTimeout(aiTimer);
@@ -971,10 +973,10 @@
     advanceRobbing();
   }
 
-  const FARMER_GAP_MS = 1000;
-  const AI_PAUSE_MS = 350;
+  const TURN_PAUSE_MS = 1000;
+  const PASS_PAUSE_MS = 1500;
   const CARD_FLIGHT_MS = 500;
-  const CARD_HOLD_MS = 600;
+  const CARD_HOLD_MS = 1000;
   const CARD_PLAY_MS = 2 * CARD_FLIGHT_MS + CARD_HOLD_MS;
 
   function playCardOrigins(index, cards) {
@@ -1040,7 +1042,7 @@
     elements['play-button'].disabled = !ready || selected.size === 0;
   }
 
-  function advanceTurn(playerIndex) {
+  function advanceTurn(playerIndex, delayMs) {
     const next = nextPlayer(playerIndex);
     if (game.lead && next === game.lead.player) {
       game.lead = null;
@@ -1048,8 +1050,7 @@
       game.lastPlays[next] = null;
     }
     game.current = next;
-    game.actionReadyAt = playerIndex !== game.landlord && next !== game.landlord
-      ? performance.now() + FARMER_GAP_MS : 0;
+    game.actionReadyAt = performance.now() + delayMs;
   }
 
   function playCards(playerIndex, cards, wildRank = null) {
@@ -1088,15 +1089,13 @@
     if (player.hand.length === 0) {
       endGame(playerIndex);
     } else {
-      advanceTurn(playerIndex);
+      const duration = combo.type === 'doubleBomb' ? HEAVY_BOMB_MS : CARD_PLAY_MS;
+      advanceTurn(playerIndex, duration + TURN_PAUSE_MS);
       render();
     }
     if (bomb) showBombEffect(playerIndex, combo.type);
     const flight = animateCardPlay(playerIndex, origins);
     if (game.phase === 'playing') {
-      const duration = combo.type === 'doubleBomb' ? HEAVY_BOMB_MS : CARD_PLAY_MS;
-      game.actionReadyAt = Math.max(game.actionReadyAt, performance.now() + duration);
-      updatePlayButtons();
       scheduleAI();
     } else {
       presentResult(game, flight);
@@ -1109,7 +1108,7 @@
     elements.players[playerIndex].speech.classList.remove('visible');
     game.history.push({ seat: playerIndex, passed: game.lead.combo, owner: game.lead.player });
     game.lastPlays[playerIndex] = { passed: true };
-    advanceTurn(playerIndex);
+    advanceTurn(playerIndex, PASS_PAUSE_MS);
     selected = new Set();
     pendingWildRank = null;
     hintOptions = [];
@@ -1128,7 +1127,7 @@
   }
 
   function startComputerSearch(index) {
-    const playReadyAt = Math.max(performance.now(), game.actionReadyAt) + AI_PAUSE_MS;
+    const playReadyAt = Math.max(performance.now() + TURN_PAUSE_MS, game.actionReadyAt);
     const hand = game.players[index].hand;
     const bidding = game.phase === 'bidding' || game.phase === 'robbing';
     const position = bidding ? { hand, phase: game.phase, multiplier: game.robMultiplier } : {

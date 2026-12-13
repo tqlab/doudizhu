@@ -126,6 +126,18 @@ function play(deck, landlord, policy, data, seed, variant, trace) {
         data.stops++;
         if (!move || !safe(move)) {
           data.missedStops++;
+          if (process.env.AUDIT_STOPS) {
+            // Referee sees the real hands only after the policy has acted.
+            const size = players.reduce((n,p) => n+p.hand.length,0);
+            let result = 'outsideLimit';
+            if (size <= 14) {
+              const {options,wins} = require('./endgame-oracle').referee(state,seat);
+              result = options.some(wins) ? 'recoverable' : 'forcedLoss';
+            }
+            const audit = data.stopAudit ??= {forcedLoss:0,recoverable:0,outsideLimit:0};
+            audit[result]++;
+            console.error(seed,size,result,lead.combo.type,move?.combo.type ?? 'pass');
+          }
           if (process.env.TRACE && farmers === engine) console.error(seed, players.map(p => p.hand.map(c => c.rank)), seat, lead, move?.combo);
         }
       }

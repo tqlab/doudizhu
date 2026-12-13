@@ -246,7 +246,7 @@ test('rebuild the played-card index from all three seats, preserving physical wi
   }
 });
 
-test('always cover a forced triple with a kicker, even without a rollout budget', () => {
+test('do not multiply a forced loss to a joker followed by a triple', () => {
   let checked = 0;
   for (let rank = 4; rank <= 15; rank++) {
     for (let triple = 4; triple <= 15; triple++) {
@@ -257,7 +257,10 @@ test('always cover a forced triple with a kicker, even without a rollout budget'
         hands[seat] = [rank,rank,rank,rank,...loose.slice(3,6)];
         const view = publicView(position(hands,[3,3,3,3],0,4),seat);
         const move = decide(view,seat,0);
-        assert.equal(move?.combo.type,'bomb');
+        assert.equal(move,null);
+        hands[seat] = [rank,rank,rank,rank,loose[3],loose[3]];
+        const rescue = publicView(position(hands,[3,3,3,3],0,4),seat);
+        assert.equal(decide(rescue,seat,0)?.combo.type,'bomb');
         checked++;
       }
     }
@@ -271,7 +274,9 @@ test('a hidden wild can complete either a triple or a last bomb', () => {
     return decide(view,1,budget);
   };
   for (const budget of [0,65,2400]) {
-    assert.equal(respond([0,15,15,5],budget)?.combo.type,'rocket');
+    // A two covers either single and leaves the landlord a wild pair.
+    assert.equal(respond([0,15,15,5],budget),null);
+    assert.equal(respond([0,6,6,5],budget)?.combo.type,'rocket');
     assert.equal(respond([0,15,15,15],budget),null);
   }
 });

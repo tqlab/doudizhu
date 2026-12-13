@@ -22,10 +22,7 @@ function legal(hand, lead) {
   return [...moves.values()];
 }
 
-function check(state, actor) {
-  const view = publicView(state,actor);
-  const batch = inferHands(view,actor);
-  if (!batch.exact || batch.hands.length !== 1) return;
+function referee(state, actor) {
   const memo = new Map();
   function win(hands,seat,lead,move) {
     if (move) {
@@ -46,14 +43,24 @@ function check(state, actor) {
   }
   const hands = state.players.map(p => p.hand);
   const options = legal(hands[actor],state.lead);
-  if (options.length < 2) return;
-  const winners = options.filter(m => win(hands,actor,state.lead,m));
-  if (!winners.length || winners.length === options.length) return;
-  const move = decide(view,actor,2400);
-  return win(hands,actor,state.lead,move);
+  return {options, wins:move => win(hands,actor,state.lead,move)};
 }
 
-for (const [total, attempts, expected] of [
+function check(state, actor) {
+  const view = publicView(state,actor);
+  const batch = inferHands(view,actor);
+  if (!batch.exact || batch.hands.length !== 1) return;
+  const {options,wins} = referee(state,actor);
+  if (options.length < 2) return;
+  const winners = options.filter(wins);
+  if (!winners.length || winners.length === options.length) return;
+  const move = decide(view,actor,2400);
+  return wins(move);
+}
+
+module.exports = {referee};
+
+if (require.main === module) for (const [total, attempts, expected] of [
   [10,2000,374], [11,5500,171], [12,1200,26], [13,1200,8], [14,1200,1]
 ]) {
   let seed = 10, tested = 0, missed = 0;

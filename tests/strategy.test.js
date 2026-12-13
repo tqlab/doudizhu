@@ -6,7 +6,8 @@ const { position, publicView } = require('./positions');
 for (const [name, hands, last, expected, seat = 1, owner = 2, known] of [
   ['bomb over partner to stop ace', [[14],[9,9,9,9,3],[4]], [6], 'bomb'],
   ['rocket to stop pair', [[14,14],[16,17,3],[4]], [6,6], 'rocket'],
-  ['king cannot stop ace', [[14],[13,9,9,9,9,3],[4]], [6], 'bomb'],
+  ['king and three after a bomb cannot stop ace', [[14],[13,9,9,9,9,3],[4]], [6], 'pass'],
+  ['king pair after a bomb beats a lone ace', [[14],[13,9,9,9,9,13],[4]], [6], 'bomb'],
   ['rocket to stop single', [[14],[16,17,3],[4]], [6], 'rocket'],
   ['leave partner a free lead', [[3],[12,7,8],[4]], [6], 'pass'],
   ['wild bomb stops ace', [[14],[9,9,9,0,3],[4]], [6], 'bomb'],
@@ -90,7 +91,7 @@ test('finish immediately even after landlord passes', () => {
 
 test('same public cards require the same cover until a bottom card resolves the ambiguity', () => {
   for (const [landlord, partner] of [[4,12],[12,4]]) {
-    const hands = [[landlord],[13,11,8],[partner]];
+    const hands = [[landlord],[13,11,11],[partner]];
     const hidden = publicView(position(hands, [7], 2, 0), 1);
     assert.equal(decide(hidden, 1, 65).combo.main, 13);
     const revealed = publicView(position(hands, [7], 2, 1), 1);
@@ -168,14 +169,14 @@ test('all 78 ordered rank matchups preserve the wild on a winning natural four',
 
 test('three aces played by partner reveal the fourth when no other natural bomb is possible', () => {
   const { createDeck } = require('../game');
-  const state = publicView(position([[5],[15,11,9],[14]], [10], 2, 0), 1);
+  const state = publicView(position([[5],[15,11,11],[14]], [10], 2, 0), 1);
   state.bottom = [6,7,8,9].map(rank => createDeck().find(c => c.rank === rank && state.playedIds.has(c.id)));
   // No history: either seat could hold the ace, so a cover is needed.
   assert.equal(decide(state, 1, 0).combo.main, 15);
   // Reconstruct 21, 17, 17 initial cards. Giving the ace to the landlord
   // would leave the partner without any of the guaranteed natural fours.
   const played = [
-    [3,3,3,3,6,7,8,9,10,11,12,13,15,6,7,8,9,16,17,0],
+    [3,3,3,3,6,7,8,9,10,9,12,13,15,6,7,8,9,16,17,0],
     [4,4,4,4,5,6,7,8,10,12,13,10,11,12],
     [14,14,14,5,6,7,8,9,11,12,13,15,5,13,15,10]
   ];
@@ -291,5 +292,38 @@ test('all 936 rank, seat and bomb combinations preserve the bomb even with an al
       const move = decide(publicView(position(hands,null,0,0),seat),seat,0);
       assert.deepEqual(move.cards.map(c => c.rank),[pair,pair]);
     }
+  }
+});
+
+test('leave AA in control when bombing cannot save the possible pair of twos', () => {
+  // Only 2,2,9 are unseen. If the landlord has 22, one high single
+  // cannot protect two further loose singles. Otherwise partner wins now.
+  for (const rank of [3,5,7,8,11,12,13]) {
+    for (const low of [4,6,9,10]) {
+      for (const known of [0,1,2]) {
+        const hand = [rank,rank,rank,rank,15,4,6,10];
+        const view = publicView(position([[15,low],hand,[15]],[14,14],2,known),1);
+        for (const budget of [0,65,2400]) assert.equal(decide(view,1,budget),null);
+      }
+    }
+  }
+});
+
+test('cover AA if a bomb can actually rescue the possible pair of twos', () => {
+  for (const tail of [[15,4],[15,4,4],[15,4,5,6,7,8]]) {
+    const hand = [11,11,11,11,...tail];
+    const view = publicView(position([[15,9],hand,[15]],[14,14],2,0),1);
+    for (const budget of [0,65,2400]) assert.equal(decide(view,1,budget)?.combo.type,'bomb');
+    // With the nine public, 22 is impossible and we can let partner win.
+    const safe = publicView(position([[9,15],hand,[15]],[14,14],2,1),1);
+    assert.equal(decide(safe,1,65),null);
+  }
+});
+
+test('do not double a forced loss when both twos are publicly known', () => {
+  for (const tail of [[15,4,6],[15,4,6,10],[15,4,6,8,10,12]]) {
+    const hand = [7,7,7,7,...tail];
+    const view = publicView(position([[15,15],hand,[9]],[14,14],2,2),1);
+    for (const budget of [0,65,2400]) assert.equal(decide(view,1,budget),null);
   }
 });

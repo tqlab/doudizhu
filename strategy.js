@@ -77,7 +77,12 @@ function createStrategy(rules) {
     return estimateLandlordWinRate(hand, budget) >= threshold;
   }
 
-  const LANDLORD_LONG_HAND = 8;
+  const LONG_HAND = 8;
+
+  function opponentsHaveLongHands(counts, index, landlord) {
+    return counts.every((size, seat) =>
+      (seat === landlord) === (index === landlord) || size >= LONG_HAND);
+  }
 
   function rankComputerMoves(options, counts, index, lead, landlord) {
     const next = nextPlayer(index);
@@ -89,7 +94,7 @@ function createStrategy(rules) {
       if (!move) {
         if (teammateLeading) {
           if (guard && counts[landlord] === lead.combo.length && counts[landlord] <= 2) return -25;
-          return !guard || counts[lead.player] <= 2 || counts[landlord] >= LANDLORD_LONG_HAND ? 40 : 6;
+          return !guard || counts[lead.player] <= 2 || counts[landlord] >= LONG_HAND ? 40 : 6;
         }
         if (urgent) return -40;
         return farmer && !guard ? 0 : -9;
@@ -111,7 +116,7 @@ function createStrategy(rules) {
         return score;
       }
       if (!bomb && counts[next] <= 2 && length === counts[next]) score -= (17 - main) * 1.6;
-      if (guard && counts[landlord] < LANDLORD_LONG_HAND && !bomb && length <= 3) {
+      if (guard && counts[landlord] < LONG_HAND && !bomb && length <= 3) {
         // Stop cheap replies, but keep twos and jokers when a king suffices.
         score -= Math.max(0, 13 - main) * 2;
         if (counts[landlord] <= 3) score += main;
@@ -405,6 +410,46 @@ function createStrategy(rules) {
     return batch.hands.reduce((sum, h, i) => sum + (predicate(h, i) ? batch.weights[i] : 0), 0);
   }
 
+  function bombFinish(hand, options, counts, index, lead, landlord) {
+    if (hand.length <= 5 || (lead && index !== landlord && lead.player !== landlord)) return null;
+    // The sole five-card bomb cannot be beaten. If a natural four was
+    // reserved as the counter, check whether the wild makes a second bomb.
+    const five = options.find(m => m.combo.type === 'doubleBomb' &&
+      canGoOut(hand.filter(c => !m.cards.includes(c)), null));
+    if (five) return five;
+    if (hand.length === 8 && lead?.player === landlord && lead.combo.type === 'bomb' &&
+        counts[landlord] > 5 && hand.some(c => c.wild)) {
+      return options.find(m => {
+        if (m.combo.type !== 'bomb' || m.wildRank) return false;
+        const rest = hand.filter(c => !m.cards.includes(c));
+        return evaluatePlay(rest, autoWildRank(rest))?.type === 'bomb';
+      });
+    }
+    return null;
+  }
+
+  // A four-with-two exit pays no bomb multiplier. On a free lead against
+  // long hands, lead the natural pair and keep the four for the last play.
+  function chooseFinish(exit, options, counts, index, lead, landlord) {
+    // The same four cards can be a triple with a wild kicker or a bomb.
+    if (exit.cards.length === 4 && exit.wildRank) {
+      return options.find(m => m.combo.type === 'bomb') ?? exit;
+    }
+    if (exit.cards.length !== 6 || lead || !opponentsHaveLongHands(counts, index, landlord)) return exit;
+    // Adjacent ranks can also be classified as an airplane with the wild.
+    const bomb = options.find(m => m.combo.type === 'bomb');
+    if (!bomb) return exit;
+    const pair = options.find(m => m.combo.type === 'pair' && !m.wildRank &&
+      m.cards.every(c => !bomb.cards.includes(c)));
+    if (!pair) return exit;
+
+    if (index !== landlord) {
+      const known = game.bottom.filter(c => !game.playedIds.has(c.id));
+      if (known.length >= 2 && canReply(known, bomb.combo)) return exit;
+    }
+    return pair;
+  }
+
   function twoBombFinish(hand, options, counts, index, lead, landlord) {
     if (![6, 8, 10].includes(hand.length)) return null;
     if (lead && index !== landlord && lead.player !== landlord) return null;
@@ -471,9 +516,15 @@ function createStrategy(rules) {
       let options = candidatesFor(hands[current]).filter(candidate => beats(candidate.combo, lead?.combo));
       if (!options.length && !lead) break;
       const counts = hands.map(hand => hand.length);
-      const exit = options.find(candidate => candidate.cards.length === counts[current]);
-      if (exit) return outcome(current, exit.combo);
       options = counterbombs(options, counts, current, lead, landlord);
+      move = bombFinish(hands[current], options, counts, current, lead, landlord);
+      if (move) continue;
+      const exit = options.find(candidate => candidate.cards.length === counts[current]);
+      if (exit) {
+        move = chooseFinish(exit, options, counts, current, lead, landlord);
+        if (move === exit) return outcome(current, exit.combo);
+        continue;
+      }
       move = twoBombFinish(hands[current], options, counts, current, lead, landlord);
       if (move) continue;
       const replies = computerOptions(hands[current], options, counts, current, lead, landlord, jokersLeft === 0);
@@ -550,12 +601,32 @@ function createStrategy(rules) {
     let fours = 0;
     for (const card of hand) if (++ranks[card.rank] === 4) fours++;
 
+    // A wild run or pair can use the wild without touching a natural four.
+    // Prefer the two-play finish over passing to reserve a five-card bomb.
+    const opponentLead = lead && (lead.player === landlord) !== (index === landlord);
+    if (fours && (!lead || opponentLead) && !threatened) {
+      const closes = intact.filter(m => m.wildRank && !bombStrength(m.combo) &&
+        m.cards.length === hand.length - 4 && m.cards.every(c => ranks[c.rank] !== 4));
+      if (closes.length) return closes;
+    }
+
     // A ready pair keeps both the wild and every potential bomb intact.
     // Only compare legal replies, so a lower pair never blocks a wild one.
     if (lead?.combo.type === 'pair' && (fours || ranks.includes(3))) {
       const readyPair = move => move.combo.type === 'pair' && !move.wildRank && ranks[move.combo.main] === 2;
       if (intact.some(readyPair)) {
         intact = intact.filter(move => move.combo.type !== 'pair' || readyPair(move));
+      }
+    }
+
+    // Keep a potential wild bomb on a free lead when there are loose
+    // cards to shed. Do not rule out a long run that leaves a single play.
+    if (!lead && !fours && ranks.includes(3) && opponentsHaveLongHands(counts, index, landlord)) {
+      const loose = m => !m.wildRank && !bombStrength(m.combo) &&
+        m.cards.every(c => ranks[c.rank] < 3);
+      if (intact.some(loose)) {
+        return intact.filter(m => loose(m) || m.combo.chain > 1 ||
+          (bombStrength(m.combo) && canGoOut(hand.filter(c => !m.cards.includes(c)), null)));
       }
     }
 
@@ -617,10 +688,12 @@ function createStrategy(rules) {
     let options = strategyCandidates(hand, { varyWings: true, preferLoose: true }).filter(candidate => beats(candidate.combo, lead?.combo));
     if (!options.length) return null;
     const winner = options.find(candidate => candidate.cards.length === hand.length);
-    if (winner) return winner;
     const counts = game.players.map(player => player.hand.length);
     const landlord = game.landlord;
     options = counterbombs(options, counts, playerIndex, lead, landlord);
+    const bombExit = bombFinish(hand, options, counts, playerIndex, lead, landlord);
+    if (bombExit) return bombExit;
+    if (winner) return chooseFinish(winner, options, counts, playerIndex, lead, landlord);
     if (partnerHasControl(counts, playerIndex, lead, landlord)) return null;
     const farmer = playerIndex !== landlord;
     const partner = farmer ? 3 - playerIndex - landlord : null;
@@ -634,8 +707,12 @@ function createStrategy(rules) {
     const preferred = computerOptions(hand, options, counts, playerIndex, lead, landlord, jokersOut);
     if (!tactical) {
       // Only relax reserve rules when the extra play really leaves one hand.
-      options = closing ? options.filter(move => preferred.includes(move) ||
-        canGoOut(hand.filter(c => !move.cards.includes(c)), null)) : preferred;
+      const reserveWild = !lead && hand.some(c => c.wild) && opponentsHaveLongHands(counts, playerIndex, landlord);
+      options = closing ? options.filter(move => {
+        if (preferred.includes(move)) return true;
+        if (reserveWild && ['fourTwo','tripleSingle'].includes(move.combo.type)) return false;
+        return canGoOut(hand.filter(c => !move.cards.includes(c)), null);
+      }) : preferred;
     }
     if (lead) options.push(null);
     if (options.length === 1) return options[0];

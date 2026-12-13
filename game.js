@@ -236,6 +236,11 @@
     if (!candidates.length) return null;
     const preferred = candidates.find(candidate => candidate.rank === preferredRank);
     if (preferred) return preferred.rank;
+    // When going out, score the bomb instead of using the wild as a kicker.
+    if (cards.length === 4 && handSize === 4) {
+      const bomb = candidates.find(candidate => candidate.combo.type === 'bomb');
+      if (bomb) return bomb.rank;
+    }
     if (previous) {
       candidates.sort((a, b) => {
         const aSameType = a.combo.type === previous.type ? 0 : 1;
@@ -1402,6 +1407,7 @@
     const reserve = candidate => counts[0] && Number(spendsReserve(candidate, fours));
     rated.sort((a, b) =>
       b.finishes - a.finishes ||
+      (a.finishes && bombStrength(b.candidate.combo) - bombStrength(a.candidate.combo)) ||
       reserve(a.candidate) - reserve(b.candidate) ||
       bombStrength(a.candidate.combo) - bombStrength(b.candidate.combo) ||
       a.splits - b.splits || a.value - b.value

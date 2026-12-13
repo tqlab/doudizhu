@@ -245,3 +245,51 @@ test('when only K can beat 7, search may keep it to regain the lead for 3', () =
   const state = publicView(position([[13,3],[10,13,7],[14,12,12]], [7], 1), 0);
   assert.equal(decide(state, 0, 2400), null);
 });
+
+test('lead the natural pair and finish with a wild or natural bomb against long hands', () => {
+  const long = [3,4,5,6,7,9,10,11,13,14];
+  for (const seat of [0,1,2]) {
+    for (const fourth of [0,12]) {
+      const hands = [long,long,long];
+      hands[seat] = [12,12,12,fourth,8,8];
+      const state = publicView(position(hands,null,0,0),seat);
+      for (const budget of [0,65,2400]) {
+        const move = decide(state,seat,budget);
+        assert.deepEqual(move.cards.map(c => c.rank),[8,8]);
+      }
+      hands[seat] = [12,12,12,fourth];
+      const reply = decide(publicView(position(hands,[13,13],seat === 0 ? 2 : 0,0),seat),seat,0);
+      assert.equal(reply.combo.type,'bomb');
+      assert.equal(reply.combo.main,12);
+    }
+  }
+});
+
+test('take the immediate four-with-two win under pressure or without a spare pair', () => {
+  const long = [13,4,5,6,7,9,10,11];
+  const hand = [12,12,12,0,8,8];
+  for (const [hands,last,seat,known] of [
+    [[[3,4],hand,long],null,1,0],
+    [[hand,long,[4,4]],null,0,0],
+    [[long,hand,long],[3,3,3,3,5,6],1,0],
+    [[long,[12,12,12,0,8,9],long],null,1,0],
+    [[[16,17,...long],hand,long],null,1,2]
+  ]) {
+    const view = publicView(position(hands,last,0,known),seat);
+    assert.equal(decide(view,seat,0).combo.type,'fourTwo');
+  }
+});
+
+test('all 936 rank, seat and bomb combinations preserve the bomb even with an alternate airplane', () => {
+  const ranks = Array.from({length:13}, (_,i) => i+3);
+  for (const bomb of ranks) for (const pair of ranks) {
+    if (bomb === pair) continue;
+    const long = ranks.filter(r => r !== bomb && r !== pair);
+    for (const seat of [0,1,2]) for (const fourth of [0,bomb]) {
+      const hands = [long,long,long];
+      hands[seat] = [bomb,bomb,bomb,fourth,pair,pair];
+      const move = decide(publicView(position(hands,null,0,0),seat),seat,0);
+      assert.deepEqual(move.cards.map(c => c.rank),[pair,pair]);
+    }
+  }
+});

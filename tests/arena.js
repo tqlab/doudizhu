@@ -1,4 +1,4 @@
-// node tests/arena.js [deals] [ms per decision] [first seed] [compare|self|paired|search|landlord|memory]
+// node tests/arena.js [deals] [ms per decision] [first seed] [compare|self|paired|search|landlord|memory|wild]
 const assert = require('node:assert/strict');
 const engine = require('../game');
 const { publicView } = require('./positions');
@@ -6,6 +6,7 @@ const [deals = 1000, budget = 0, start = 1, mode = 'compare'] = process.argv.sli
 function controlFor(mode) {
   switch (mode) {
     case 'landlord': return require('./control').landlordControl();
+    case 'wild': return require('./control').wildControl();
     case 'memory': return require('./control').memoryControl();
     case 'paired': return require('./control');
     case 'self':
@@ -55,6 +56,7 @@ function play(deck, landlord, policy, data, seed, variant, trace) {
     if (i === landlord) hand.push(...bottom);
     return { hand: engine.sortHand(hand) };
   });
+  const holder = players.findIndex(p => p.hand.some(c => c.wild));
   const state = { players, landlord, bottom, playedIds: new Set(deck.playedIds),
     history: [...(deck.history || [])], lead: deck.lead ?? null };
   let passed = false;
@@ -71,7 +73,9 @@ function play(deck, landlord, policy, data, seed, variant, trace) {
     const view = publicView(state, seat);
     const before = clock.now();
     const limit = mode === 'search' && farmer && variant === 'old' ? 0 : +budget;
-    const move = (farmer ? farmers : solo).decide(view, seat, limit);
+    // Only the player originally dealt the wild changes in the paired test.
+    const ai = mode === 'wild' ? (seat === holder ? policy : baseline) : (farmer ? farmers : solo);
+    const move = ai.decide(view, seat, limit);
     const elapsed = clock.now() - before;
     if (process.env.DIFF) trace.push({
       seat, hand: hand.map(c => c.rank), sizes: players.map(p => p.hand.length),
@@ -201,12 +205,19 @@ function play(deck, landlord, policy, data, seed, variant, trace) {
       if (out) {
         if (!farmer && countered) data.countersLost++;
         const spring = farmer ? plays[landlord] === 1 : plays.every((n,i) => !n || i === landlord);
-        data.points += (farmer ? 1 : -1) * multiplier * (spring ? 2 : 1);
+        const points = (farmer ? 1 : -1) * multiplier * (spring ? 2 : 1);
+        data.points += points;
+        if (mode === 'wild') {
+          const won = farmer === (holder !== landlord);
+          data.holderWins = (data.holderWins ?? 0) + Number(won);
+          data.holderPoints = (data.holderPoints ?? 0) + (holder === landlord ? -2 : 1) * points;
+        }
         if (!farmer && missedFinish) data.lostFinishes++;
         if (!farmer && missedFeed) data.lostFeeds++;
         if (!farmer && missedLead) data.lostLeads++;
         data.landlordWins += Number(!farmer);
         data.wins += Number(farmer);
+        if (mode === 'wild') return farmer === (holder !== landlord);
         return mode === 'landlord' ? !farmer : farmer;
       }
     } else {

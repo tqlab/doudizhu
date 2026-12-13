@@ -402,6 +402,7 @@
   const SCORE_KEY = 'wild-doudizhu-score';
   const INITIAL_SCORE = 0;
   const BASE_STAKE = 10;
+  const SPRING_FACTOR = 2;
   const TURN_SECONDS = { playing: 120 };
   const PHASE_LABELS = {
     ready: '准备', dealing: '发牌', bidding: '叫地主', robbing: '抢地主',
@@ -472,8 +473,15 @@
     return `${delta > 0 ? '+' : ''}${formatPoints.format(delta)}`;
   }
 
-  function sharedMultiplier() {
-    return game.robMultiplier * game.bombMultiplier * (game.spring ? 2 : 1);
+  function springFor(players, landlord, winner) {
+    if (winner === landlord) {
+      return players.every((p, i) => i === landlord || p.plays === 0) ? '春天' : '';
+    }
+    return players[landlord].plays === 1 ? '反春' : '';
+  }
+
+  function sharedMultiplier(round = game) {
+    return round.robMultiplier * round.bombMultiplier * (round.spring ? SPRING_FACTOR : 1);
   }
 
   function matchupFactor(farmer) {
@@ -505,15 +513,19 @@
   const BOMB_EFFECT_MS = 1600;
   const HEAVY_BOMB_MS = 2200;
 
-  function showHeavyBlast(avatar) {
-    const table = elements['game-table'];
+  function createTableBlast(kind, label) {
     const blast = document.createElement('div');
-    blast.className = 'heavy-blast';
+    blast.className = 'table-blast ' + kind;
     blast.setAttribute('aria-hidden', 'true');
     const title = document.createElement('strong');
-    title.textContent = `重炸 ×${BOMB_RULES.doubleBomb.factor}`;
+    title.textContent = label;
     blast.append(title);
-    table.append(blast);
+    elements['game-table'].append(blast);
+    return blast;
+  }
+
+  function showHeavyBlast(avatar) {
+    const blast = createTableBlast('heavy-blast', `重炸 ×${BOMB_RULES.doubleBomb.factor}`);
     const source = avatar.getBoundingClientRect();
     const bounds = blast.getBoundingClientRect();
     const x = source.left + source.width / 2 - bounds.left;
@@ -830,7 +842,7 @@
     stopVictory();
     stopComputerSearch();
     bombEffectUntil = 0;
-    elements['game-table'].querySelector('.heavy-blast')?.remove();
+    elements['game-table'].querySelectorAll('.table-blast').forEach(blast => blast.remove());
     if (lastAnnouncement) {
       lastAnnouncement = null;
       window.speechSynthesis.cancel();
@@ -1275,11 +1287,7 @@
     game.current = winner;
     const landlordWon = winner === game.landlord;
     const before = playerMultiplier(0);
-    if (landlordWon && game.players.every((player, index) => index === game.landlord || player.plays === 0)) {
-      game.spring = '春天';
-    } else if (!landlordWon && game.players[game.landlord].plays === 1) {
-      game.spring = '反春';
-    }
+    game.spring = springFor(game.players, game.landlord, winner);
     if (game.spring) game.multiplierEvent = `${game.spring}，×${before} → ×${playerMultiplier(0)}`;
     const deltas = game.players.map((player, index) => {
       const playerWon = (player.role === 'landlord') === landlordWon;
@@ -1292,7 +1300,7 @@
     const factors = [`${landlordWon ? '地主' : '农民'}获胜`, `底分 ${BASE_STAKE}`];
     if (game.robMultiplier > 1) factors.push(`抢地主 ×${game.robMultiplier}`);
     if (game.bombMultiplier > 1) factors.push(`炸弹 ×${game.bombMultiplier}`);
-    if (game.spring) factors.push(`${game.spring} ×2`);
+    if (game.spring) factors.push(`${game.spring} ×${SPRING_FACTOR}`);
     elements['result-detail'].textContent = factors.join(' · ');
     elements['result-score'].textContent = formatDelta(deltas[0]);
     elements['result-total'].textContent = formatPoints.format(scores[0]);
@@ -1304,6 +1312,17 @@
   async function presentResult(finishedRound, flight) {
     if (flight) await flight;
     if (game !== finishedRound) return;
+    if (game.spring && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      // A finishing five-card bomb lasts slightly longer than the card flight.
+      const heavy = elements['game-table'].querySelector('.heavy-blast');
+      if (heavy) await Promise.allSettled(heavy.getAnimations({ subtree: true }).map(a => a.finished));
+      if (game !== finishedRound) return;
+      const blast = createTableBlast('spring-blast', `${game.spring} ×${SPRING_FACTOR}`);
+      blast.classList.toggle('reverse', game.winner !== game.landlord);
+      await Promise.allSettled(blast.getAnimations({ subtree: true }).map(a => a.finished));
+      blast.remove();
+      if (game !== finishedRound) return;
+    }
     showVictory(game.winner, game.winner === game.landlord);
     window.setTimeout(() => {
       if (game !== finishedRound) return;
@@ -1600,7 +1619,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { workerSource, roundMemory, inferHands, BOMB_RULES, decide, shuffleForDeal, wouldStrandWild, nextPlayer, createDeck, shuffle, sortHand, evaluatePlay, beats, autoWildRank, generateCandidates };
+    module.exports = { springFor, sharedMultiplier, workerSource, roundMemory, inferHands, BOMB_RULES, decide, shuffleForDeal, wouldStrandWild, nextPlayer, createDeck, shuffle, sortHand, evaluatePlay, beats, autoWildRank, generateCandidates };
   }
   if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
     self.onmessage = ({ data }) => {

@@ -14,3 +14,4 @@ function load(revision) {
 }
 module.exports = load('17025ba');
 module.exports.landlordControl = () => load('63bf51e');
+module.exports.memoryControl = () => load('ff332c7');

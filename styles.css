@@ -314,6 +314,9 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 }
 .card-back:first-child { margin-left: 0; }
 .last-play { display: flex; min-height: 62px; }
+.player:has(.in-flight) { z-index: 6; }
+.last-play .in-flight { z-index: 1; pointer-events: none; transition: none; }
+.game-table:has(.in-flight) .center-status { visibility: hidden; }
 .pass-badge {
   align-self: flex-start;
   padding: 5px 14px;
@@ -393,55 +396,44 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .corner-rank { position: absolute; left: 8px; top: 7px; font: 800 27px/1 Arial, sans-serif; letter-spacing: -.06em; }
 .corner-suit { position: absolute; left: 9px; top: 38px; font: 21px/1 Georgia, serif; }
 .center-suit { position: absolute; right: 9px; bottom: 7px; font: 46px/1 Georgia, serif; opacity: .88; }
-.joker-card {
-  --joker-color: #7d321b;
-  --joker-foil: #a36a2d;
-  --joker-glint: #f1cb78;
-  color: var(--joker-color);
-  background: linear-gradient(145deg, #fff9e6, #edcea0);
-  border-color: #b2844f;
+/* Traditional upright indices stay visible in a fanned hand. */
+.playing-card.joker-card {
+  color: #25212a;
+  background: linear-gradient(145deg, #fffef8, #f8f3e7);
+  border-color: #c4bba6;
 }
-.joker-card.small-joker {
-  --joker-color: #274760;
-  --joker-foil: #5e819b;
-  --joker-glint: #d4edf2;
-  background: linear-gradient(145deg, #f4faff, #c5dbe5);
-  border-color: #7895a7;
+.playing-card.big-joker { color: #b41e36; }
+.joker-card .corner-rank {
+  top: 5%; left: 5%; z-index: 1;
+  font: bold 15px/.96 Georgia, serif;
+  white-space: pre; text-align: center; letter-spacing: 0;
 }
-.joker-card::before { content: ""; position: absolute; inset: 5px; border: 1px solid color-mix(in srgb, var(--joker-foil) 62%, transparent); border-radius: 4px; pointer-events: none; }
-.joker-card .corner-rank { left: 9px; top: 9px; z-index: 2; color: var(--joker-color); font: 850 14px/1.1 var(--title-font); writing-mode: vertical-rl; letter-spacing: 1px; }
-.joker-card .corner-suit, .joker-card .center-suit { display: none; }
+.joker-card .corner-suit { display: none; }
+.joker-card .center-suit {
+  top: 4%; right: 9%; bottom: auto; opacity: 1;
+  font: bold italic 14px/1.2 var(--title-font);
+}
+.joker-card::after {
+  content: "J\A O\A K\A E\A R"; white-space: pre;
+  position: absolute; bottom: 5%; right: 5%;
+  font: bold 12px/.96 Georgia, serif; text-align: center;
+  transform: rotate(180deg); pointer-events: none;
+}
 .joker-emblem {
-  position: absolute; left: 50%; top: 60%; width: 65%; aspect-ratio: 1;
-  transform: translate(-50%, -50%); border: 1px solid var(--joker-foil); border-radius: 50%;
-  background: color-mix(in srgb, var(--joker-glint) 30%, transparent);
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--joker-foil) 15%, transparent);
+  position: absolute; inset: 14% 15% 5% 16%;
+  background: center / contain no-repeat url("assets/jester.svg");
+  pointer-events: none;
 }
-.joker-emblem::before, .joker-emblem::after { content: ""; position: absolute; }
-.big-joker .joker-emblem::before {
-  inset: 11%; border-radius: 50%;
-  background: repeating-conic-gradient(from -7deg, var(--joker-foil) 0 14deg, transparent 14deg 30deg);
-  mask: radial-gradient(circle, transparent 0 49%, #000 50% 100%);
+.small-joker .joker-emblem { filter: grayscale(1) contrast(1.12); }
+.playing-card.wild-card {
+  color: #c7101b;
+  background: #fffefb url("assets/wild-card.svg") center / 100% 100% no-repeat;
 }
-.big-joker .joker-emblem::after {
-  inset: 29%; border: 1px solid var(--joker-foil); border-radius: 50%;
-  background: radial-gradient(circle at 33% 27%, #fff4bd, var(--joker-glint) 47%, var(--joker-foil));
+.playing-card.wild-card .corner-rank:not(:empty) {
+  top: 0; left: 0; padding: .06em .12em .09em .08em; border-radius: 5px 0 6px;
+  background: #fffefb;
 }
-.small-joker .joker-emblem::before {
-  inset: 16%; border-radius: 50%;
-  background: linear-gradient(135deg, var(--joker-foil), var(--joker-glint) 85%);
-  mask: radial-gradient(circle at 67% 34%, transparent 0 46%, #000 47%);
-}
-.small-joker .joker-emblem::after {
-  top: 24%; left: 60%; width: 22%; aspect-ratio: 1; background: var(--joker-foil);
-  clip-path: polygon(50% 0, 63% 37%, 100% 50%, 63% 63%, 50% 100%, 37% 63%, 0 50%, 37% 37%);
-}
-.wild-card { color: #9c2750; background: linear-gradient(145deg, #fffef9, #faeff5); border-color: #b89fbd; }
-.wild-card::before { content: ""; position: absolute; inset: 5px; border: 1px solid rgba(156,39,80,.48); border-radius: 4px; pointer-events: none; }
-.wild-card::after { content: "♠  ♥  ♣  ♦"; position: absolute; left: 0; right: 0; bottom: 20px; color: #9c2750; text-align: center; font: 8px/1 Georgia, serif; letter-spacing: 1px; }
-.wild-card .corner-rank, .wild-card .corner-suit { display: none; }
-.wild-card .center-suit { left: 50%; right: auto; top: 51%; bottom: auto; width: 58px; height: 58px; transform: translate(-50%, -50%); border: 1px solid rgba(156,39,80,.42); border-radius: 50%; color: #9c2750; font: 40px/56px Georgia, serif; text-align: center; text-shadow: 1px 1px 0 #dfbd79; opacity: 1; }
-.wild-transform { position: absolute; left: 5px; right: 5px; bottom: 4px; z-index: 2; text-align: center; color: #812043; background: rgba(156,39,80,.08); font-size: 10px; padding: 3px 2px; border-radius: 3px; }
+.playing-card.mini.wild-card .corner-rank { font-size: calc(var(--card-width) * .39); }
 .playing-card.mini { --card-width: 42px; height: 60px; margin-left: -2px; border-radius: 5px; box-shadow: 0 2px 5px rgba(0,0,0,.2); }
 .playing-card.mini .corner-rank { font-size: 17px; left: 4px; top: 5px; }
 .playing-card.mini .corner-suit { font-size: 13px; left: 5px; top: 24px; }
@@ -450,18 +442,15 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .last-play .mini .corner-rank { font-size: 23px; top: 4px; left: 3px; }
 .last-play .mini .corner-suit { font-size: 17px; top: 30px; }
 .last-play .mini .center-suit { font-size: 28px; }
-.last-play .mini.joker-card .corner-rank { font-size: 15px; }
-.playing-card.mini.joker-card::before { inset: 3px; }
-.playing-card.mini.joker-card .corner-rank { display: block; top: 5px; left: 5px; font-size: 12px; writing-mode: horizontal-tb; letter-spacing: 0; }
-.playing-card.mini .joker-emblem { top: 63%; }
-.playing-card.mini.wild-card::before { inset: 3px; }
-.playing-card.mini.wild-card::after { display: none; }
-.playing-card.mini.wild-card .center-suit { width: 27px; height: 27px; font-size: 18px; line-height: 25px; letter-spacing: 0; text-shadow: none; }
-.playing-card.mini .wild-transform { left: 2px; right: 2px; bottom: 2px; padding: 1px; font-size: 6px; }
+.playing-card.mini.joker-card .corner-rank {
+  top: 5%; left: 6%; font: bold 8px/1 Georgia, serif; letter-spacing: 0;
+}
+.playing-card.mini.joker-card::after { display: none; }
+.playing-card.mini.joker-card .center-suit {
+  top: 3%; right: 7%; bottom: auto; font-size: 10px; font-style: normal;
+}
+.playing-card.mini .joker-emblem { inset: 21% 1% 3% 18%; }
 
-.assigned-wild .corner-rank { display: block; }
-.playing-card.mini.assigned-wild .center-suit { top: 69%; width: 19px; height: 19px; font-size: 14px; line-height: 17px; }
-.playing-card.mini.assigned-wild .wild-transform { display: none; }
 
 .action-area { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 10; width: max-content; max-width: calc(100% - 20px); }
 .game-table:has(#deal-actions:not(.hidden)) .center-status { display: none; }
@@ -636,7 +625,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
   .opponent-hand .card-back { width: 16px; height: 15px; }
   .opponent .last-play .mini, .human-info .last-play .mini { --card-width: 40px; height: 56px; }
   .last-play .mini .corner-rank { font-size: 20px; }
-  .last-play .mini.joker-card .corner-rank { font-size: 13px; left: 3px; }
+
   .last-play .mini .corner-suit { top: 26px; font-size: 14px; }
   .last-play .mini .center-suit { font-size: 22px; }
   .center-status { top: 342px; width: 92%; }
@@ -658,11 +647,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
   .human-hand .corner-rank { top: 5px; left: 4px; font-size: 19px; }
   .human-hand .corner-suit { top: 25px; font-size: 15px; }
   .human-hand .center-suit { font-size: 30px; }
-  .human-hand .joker-card .corner-rank { left: 4px; top: 5px; font-size: 12px; }
-  .human-hand .wild-card .corner-rank { display: block; }
-  .human-hand .wild-card:not(.assigned-wild) .corner-rank::before { content: "✦"; }
-  .human-hand .wild-card .center-suit { width: 34px; height: 34px; font-size: 24px; line-height: 32px; }
-  .human-hand .wild-card::after { font-size: 6px; bottom: 9px; }
+  .human-hand .joker-card .corner-rank { left: 3px; top: 4px; }
   .action-area { bottom: 13px; }
   .action-group { gap: 6px; }
   .action-group button { min-width: 64px; min-height: 46px; padding-inline: 10px; }
@@ -670,7 +655,10 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
   .footer-actions { width: 100%; gap: 5px; }
   .footer-actions button { flex: 1; padding-inline: 5px; }
   .game-footer button { font-size: 13px; }
-  :is(.last-play, .opponent-hand) .mini .joker-emblem { top: 66%; }
+  .human-hand .joker-card::after { font-size: 9px; }
+  .human-hand .joker-card .center-suit { font-size: 10px; }
+  .human-hand .joker-card .corner-rank { line-height: .86; font-size: 10px; }
+  .human-hand .joker-emblem { inset: 17% 18% 4% 22%; }
 }
 
 @media (max-width: 430px) {
@@ -691,13 +679,13 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 }
 .showdown .opponent-right .opponent-hand { margin-left: auto; }
 .showdown .opponent-hand .mini { margin: 0; }
-.showdown .opponent-hand .wild-card .corner-rank { display: block; }
-.showdown .opponent-hand .wild-card .corner-rank::before { content: "✦"; }
 .showdown:has(.opponent-hand > :nth-child(11)) { min-height: calc(var(--human-height) + 470px); }
 @media (max-width: 640px) {
   .showdown .opponent { width: 45%; top: 125px; }
   .showdown .opponent-hand { padding-right: 19px; }
   .showdown .opponent-hand .mini { --card-width: 32px; height: 45px; }
+  .showdown .mini.joker-card .corner-rank { font-size: 7px; }
+  .showdown .mini.joker-card .center-suit { font-size: 8px; }
   .showdown .opponent-hand .corner-rank { left: 2px; font-size: 13px; }
   .showdown .opponent-hand .corner-suit { left: 2px; top: 21px; }
   .showdown .opponent-hand .center-suit { font-size: 16px; }

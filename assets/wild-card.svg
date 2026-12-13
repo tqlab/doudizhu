@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 180" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="red" x2="0" y2="1">
+      <stop stop-color="#eb2328"/><stop offset="1" stop-color="#cc101d"/>
+    </linearGradient>
+    <path id="star" d="M0-5 1.5-1.6 5-1.5 2.2 1 3 4.5 0 2.6-3 4.5-2.2 1-5-1.5-1.5-1.6Z"/>
+    <g id="scroll" fill="none" stroke="#ffdc69" stroke-width="1.8" stroke-linecap="round">
+      <path d="M12 41Q9 35 15 30C27 20 12 14 12 23C12 28 19 27 16 23M41 12Q35 9 30 15C20 27 14 12 23 12C28 12 27 19 23 16"/>
+      <path fill="#ffdc69" stroke="none" d="M11 11Q18 10 18 18Q10 18 11 11M20 30Q21 21 30 20Q29 29 20 30"/>
+    </g>
+    <g id="band">
+      <path fill="url(#red)" d="M6 54V13Q6 6 13 6H107Q114 6 114 13V54Q60 17 6 54"/>
+      <path fill="none" stroke="#d41b25" stroke-width="1.65" d="M6 58Q60 21 114 58"/>
+      <use href="#scroll"/><use href="#scroll" transform="translate(120 0) scale(-1 1)"/>
+      <g fill="#ffe076">
+        <use href="#star" x="46" y="23"/><use href="#star" transform="translate(60 20) scale(1.3)"/><use href="#star" x="74" y="23"/>
+      </g>
+    </g>
+  </defs>
+  <rect x="6" y="6" width="108" height="168" rx="7" fill="#fffdf8" stroke="#d41b25" stroke-width="1.5"/>
+  <use href="#band"/><use href="#band" transform="rotate(180 60 90)"/>
+  <text x="60" y="83" text-anchor="middle" font-family="Georgia,Times New Roman,serif" font-weight="bold" font-size="32" fill="#d01722">WILD</text>
+  <path fill="#db9a20" d="M15 93 50 91 55 93 50 95ZM105 93 70 91 65 93 70 95ZM60 88 65 93 60 98 55 93Z"/>
+  <g fill="#242333">
+    <path d="M32 103C30 107 21 112 26 116Q29 118 31 115L29 120H35L33 115Q35 118 38 116C43 112 34 107 32 103"/>
+    <path fill="#d01722" d="M51 120C49 116 40 111 45 106Q48 103 51 107Q54 103 57 106C62 111 53 116 51 120"/>
+    <path d="M69 103A4 4 0 0 0 66 110A4 4 0 1 0 68 115L66 120H72L70 115A4 4 0 1 0 72 110A4 4 0 0 0 69 103"/>
+    <path fill="#d01722" d="M88 103 95 112 88 121 81 112Z"/>
+  </g>
+</svg>

@@ -1,4 +1,4 @@
-// node tests/arena.js [deals] [ms per decision] [first seed] [compare|self|paired|search|landlord]
+// node tests/arena.js [deals] [ms per decision] [first seed] [compare|self|paired|search|landlord|memory]
 const assert = require('node:assert/strict');
 const engine = require('../game');
 const { publicView } = require('./positions');
@@ -6,6 +6,7 @@ const [deals = 1000, budget = 0, start = 1, mode = 'compare'] = process.argv.sli
 function controlFor(mode) {
   switch (mode) {
     case 'landlord': return require('./control').landlordControl();
+    case 'memory': return require('./control').memoryControl();
     case 'paired': return require('./control');
     case 'self':
     case 'search': return engine;
@@ -29,6 +30,7 @@ if (ticks) {
   globalThis.performance = { now: () => tick++ };
 }
 const stats = Object.fromEntries(Object.keys(variants).map(k => [k, {
+  points: 0, counterChances: 0, counterPlays: 0, countersLost: 0, bombBehind: 0, bombFour: 0,
   firstPass: 0, firstLow: 0, firstHigh: 0, repeatedPass: 0, twoSingles: 0, passedSingles: 0, landlordWins: 0,
   naturalCounters: 0, wastedWild: 0,
   finishes: 0, missedFinishes: 0, lostFinishes: 0,
@@ -56,6 +58,8 @@ function play(deck, landlord, policy, data, seed, variant, trace) {
   const state = { players, landlord, bottom, playedIds: new Set(deck.playedIds),
     history: [...(deck.history || [])], lead: deck.lead ?? null };
   let passed = false;
+  let multiplier = 1, countered = false;
+  const plays = [0, 0, 0];
   let seat = landlord;
   let missedFinish = false, missedFeed = false, missedLead = false;
   for (let turn = 0; turn < 165; turn++) {
@@ -170,17 +174,34 @@ function play(deck, landlord, policy, data, seed, variant, trace) {
         }
       }
     }
+    if (farmer && lead?.player === landlord && engine.BOMB_RULES[lead.combo.type] &&
+        players[landlord].hand.length === 4 && engine.generateCandidates(hand).some(m => engine.beats(m.combo,lead.combo))) {
+      data.counterChances++;
+      if (move) {
+        data.counterPlays++;
+        countered = true;
+      }
+    }
     if (move) {
       const { cards, wildRank, combo } = move;
+      plays[seat]++;
+      multiplier *= engine.BOMB_RULES[combo.type]?.factor ?? 1;
       assert.ok(cards.every(c => hand.includes(c)) && new Set(cards).size === cards.length);
       assert.ok(!engine.wouldStrandWild(hand, cards));
       assert.deepEqual(engine.evaluatePlay(cards, wildRank, hand.length), combo);
       assert.ok(engine.beats(combo, lead?.combo));
       players[seat].hand = hand.filter(c => !cards.includes(c));
       for (const c of cards) state.playedIds.add(c.id);
-      state.history.push({seat, combo, played:cards.map(c => c.rank)});
+      if (!farmer && engine.BOMB_RULES[combo.type] && players[seat].hand.length === 4) {
+        data.bombFour++;
+        if (engine.evaluatePlay(players[seat].hand,engine.autoWildRank(players[seat].hand))?.type === 'bomb') data.bombBehind++;
+      }
+      state.history.push({seat, combo, ids:cards.map(c => c.id), played:cards.map(c => c.rank)});
       state.lead = {player:seat, combo};
       if (out) {
+        if (!farmer && countered) data.countersLost++;
+        const spring = farmer ? plays[landlord] === 1 : plays.every((n,i) => !n || i === landlord);
+        data.points += (farmer ? 1 : -1) * multiplier * (spring ? 2 : 1);
         if (!farmer && missedFinish) data.lostFinishes++;
         if (!farmer && missedFeed) data.lostFeeds++;
         if (!farmer && missedLead) data.lostLeads++;

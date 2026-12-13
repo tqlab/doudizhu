@@ -413,8 +413,8 @@
   let scores = [INITIAL_SCORE, INITIAL_SCORE, INITIAL_SCORE];
   let aiTimer = null;
   let computerWorker = null;
-  const { decide, shouldAIClaimLandlord, preferIntactBombs, spendsReserve, SEARCH_MS, BID_SEARCH_MS } = createStrategy({
-    createDeck, shuffle, completeDeal, nextPlayer, strategyCandidates, evaluatePlay, autoWildRank, beats, bombStrength, wouldStrandWild
+  const { decide, inferHands, shouldAIClaimLandlord, preferIntactBombs, spendsReserve, SEARCH_MS, BID_SEARCH_MS } = createStrategy({
+    BOMB_RULES, createDeck, shuffle, completeDeal, nextPlayer, strategyCandidates, evaluatePlay, autoWildRank, beats, bombStrength, wouldStrandWild
   });
   let turnClock = null;
   let clockTimer = null;
@@ -575,27 +575,21 @@
     } else node.setAttribute('role', 'img');
     const rank = document.createElement('span');
     rank.className = 'corner-rank';
-    rank.textContent = card.wild ? '' : card.joker || rankLabel(card.rank);
+    rank.textContent = card.wild ? (wildRank ? rankLabel(wildRank) : '') : card.joker ? 'J\nO\nK\nE\nR' : rankLabel(card.rank);
+    node.append(rank);
+    if (card.wild) return node;
     const suit = document.createElement('span');
     suit.className = 'corner-suit';
-    suit.textContent = card.wild ? '' : card.suit;
+    suit.textContent = card.suit;
     const center = document.createElement('span');
     center.className = 'center-suit';
-    center.textContent = card.wild ? '✦' : card.suit;
-    node.append(rank, suit, center);
+    center.textContent = card.joker || card.suit;
+    node.append(suit, center);
     if (card.joker) {
       const emblem = document.createElement('span');
       emblem.className = 'joker-emblem';
       emblem.setAttribute('aria-hidden', 'true');
       node.append(emblem);
-    }
-    if (card.wild && wildRank) {
-      node.classList.add('assigned-wild');
-      rank.textContent = rankLabel(wildRank);
-      const transformed = document.createElement('span');
-      transformed.className = 'wild-transform';
-      transformed.textContent = `当作 ${rankLabel(wildRank)}`;
-      node.append(transformed);
     }
     return node;
   }
@@ -822,6 +816,10 @@
     }
   }
 
+  function roundMemory() {
+    return { playedIds: new Set(), history: [] };
+  }
+
   function newGame() {
     stopVictory();
     stopComputerSearch();
@@ -847,8 +845,7 @@
       current: Math.floor(Math.random() * 3),
       landlord: null,
       lead: null,
-      playedIds: new Set(),
-      history: [],
+      ...roundMemory(),
       actionReadyAt: 0,
       lastPlays: [null, null, null],
       robMultiplier: 1,
@@ -975,13 +972,22 @@
   }
 
   const FARMER_GAP_MS = 1000;
-  const CARD_PLAY_MS = 1000;
+  const AI_PAUSE_MS = 350;
+  const CARD_FLIGHT_MS = 500;
+  const CARD_HOLD_MS = 600;
+  const CARD_PLAY_MS = 2 * CARD_FLIGHT_MS + CARD_HOLD_MS;
 
   function playCardOrigins(index, cards) {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
     if (index !== 0) {
-      const backs = elements.players[index].hand.children;
-      return cards.map((_, i) => backs[Math.min(i, backs.length - 1)]?.getBoundingClientRect());
+      const view = elements.players[index];
+      const backs = view.hand.children;
+      // Compact layouts hide the backs when a previous play is visible.
+      if (!view.hand.offsetWidth || !backs.length) {
+        const avatar = view.root.querySelector('.avatar').getBoundingClientRect();
+        return cards.map(() => avatar);
+      }
+      return cards.map((_, i) => backs[Math.min(i, backs.length - 1)].getBoundingClientRect());
     }
     const hand = Array.from(elements['human-hand'].children);
     return cards.map(card => hand.find(node => node.dataset.cardId === card.id)?.getBoundingClientRect());
@@ -991,19 +997,41 @@
     if (!origins) return;
     const nodes = Array.from(elements.players[index].lastPlay.children);
     const targets = nodes.map(node => node.getBoundingClientRect());
-    nodes.forEach((node, i) => {
+    const table = elements['game-table'].getBoundingClientRect();
+    const centerX = table.left + table.width / 2;
+    const centerY = table.top + table.height * .46;
+    // Wrap long runs on narrow tables so the rank of each card stays visible.
+    const space = table.width * .9;
+    const rows = Math.ceil(nodes.length / Math.max(1, Math.floor((space - 30) / 30)));
+    const columns = Math.ceil(nodes.length / rows);
+    const width = Math.min(124, table.width * .22, table.height * .45 / (1.5 * rows),
+      space / (1 + .5 * (columns - 1)));
+    const step = Math.min(width * .85, (space - width) / Math.max(1, columns - 1));
+    const animations = nodes.map((node, i) => {
       const start = origins[i], end = targets[i];
-      if (!start || !node.animate) return;
-      const x = start.left - end.left + (start.width - end.width) / 2;
-      const y = start.top - end.top + (start.height - end.height) / 2;
-      const delay = Math.min(35, 150 / nodes.length) * i;
-      node.animate([
-        { transform: `translate(${x}px, ${y}px) scale(${start.width / end.width}) rotateY(${index === 0 ? 0 : 85}deg)`, zIndex: 2 },
-        { transform: `translate(${x * .45}px, ${y * .45 - 26}px) scale(1.4)`, offset: .4, zIndex: 2 },
-        { transform: 'translateY(-3px) scale(1.08)', boxShadow: '0 0 16px 3px #ffd47e', offset: .74, zIndex: 2 },
-        { transform: 'none', zIndex: 2 }
-      ], { duration: CARD_PLAY_MS - delay, delay, fill: 'backwards', easing: 'ease-in-out' });
+      if (!start || !end.width || !node.animate) return;
+      const row = Math.floor(i / columns);
+      const count = Math.min(columns, nodes.length - row * columns);
+      const x = centerX + (i % columns - (count - 1) / 2) * step;
+      const y = centerY + (row - (rows - 1) / 2) * width * 1.5;
+      const translate = (cx, cy) => `translate(${cx - end.left - end.width / 2}px, ${cy - end.top - end.height / 2}px)`;
+      const from = translate(start.left + start.width / 2, start.top + start.height / 2);
+      const display = {
+        transform: `${translate(x, y)} scale(${width / end.width}) rotateY(0deg)`,
+        boxShadow: '0 6px 12px #0006'
+      };
+      node.classList.add('in-flight');
+      const animation = node.animate([
+        { transform: `${from} scale(${start.width / end.width}, ${start.height / end.height}) rotateY(${index ? 80 : 0}deg)`,
+          easing: 'cubic-bezier(.2,.7,.3,1)' },
+        { ...display, offset: CARD_FLIGHT_MS / CARD_PLAY_MS },
+        { ...display, offset: (CARD_FLIGHT_MS + CARD_HOLD_MS) / CARD_PLAY_MS, easing: 'ease-in-out' },
+        { transform: 'none' }
+      ], { duration: CARD_PLAY_MS });
+      animation.onfinish = animation.oncancel = () => node.classList.remove('in-flight');
+      return animation.finished;
     });
+    return Promise.allSettled(animations);
   }
 
   function updatePlayButtons() {
@@ -1036,7 +1064,7 @@
     if (!beats(combo, previous)) return false;
     player.hand = player.hand.filter(card => !ids.has(card.id));
     for (const id of ids) game.playedIds.add(id);
-    game.history.push({ seat: playerIndex, combo, played: cards.map(c => c.rank) });
+    game.history.push({ seat: playerIndex, combo, ids: cards.map(c => c.id), played: cards.map(c => c.rank) });
     player.plays++;
     game.lastPlays = game.lastPlays.map(last => last?.passed ? null : last);
     const played = wildRank ? sortHand([...cards], 'rank', wildRank) : [...cards];
@@ -1061,13 +1089,18 @@
       endGame(playerIndex);
     } else {
       advanceTurn(playerIndex);
-      const duration = combo.type === 'doubleBomb' ? HEAVY_BOMB_MS : CARD_PLAY_MS;
-      game.actionReadyAt = Math.max(game.actionReadyAt, performance.now() + duration);
       render();
     }
     if (bomb) showBombEffect(playerIndex, combo.type);
-    animateCardPlay(playerIndex, origins);
-    if (game.phase === 'playing') scheduleAI();
+    const flight = animateCardPlay(playerIndex, origins);
+    if (game.phase === 'playing') {
+      const duration = combo.type === 'doubleBomb' ? HEAVY_BOMB_MS : CARD_PLAY_MS;
+      game.actionReadyAt = Math.max(game.actionReadyAt, performance.now() + duration);
+      updatePlayButtons();
+      scheduleAI();
+    } else {
+      presentResult(game, flight);
+    }
     return true;
   }
 
@@ -1095,6 +1128,7 @@
   }
 
   function startComputerSearch(index) {
+    const playReadyAt = Math.max(performance.now(), game.actionReadyAt) + AI_PAUSE_MS;
     const hand = game.players[index].hand;
     const bidding = game.phase === 'bidding' || game.phase === 'robbing';
     const position = bidding ? { hand, phase: game.phase, multiplier: game.robMultiplier } : {
@@ -1115,7 +1149,7 @@
       }
       // Thinking and animations count toward the same minimum interval.
       const bombReadyAt = choice && bombStrength(choice.combo) ? bombEffectUntil : 0;
-      const remaining = Math.max(game.actionReadyAt, bombReadyAt) - performance.now();
+      const remaining = Math.max(playReadyAt, bombReadyAt) - performance.now();
       if (remaining > 0) {
         aiTimer = window.setTimeout(() => finish(choice), Math.ceil(remaining));
         return;
@@ -1261,8 +1295,12 @@
     elements['round-result'].querySelector('details').open = false;
     renderRoundScores(deltas);
     render();
-    showVictory(winner, landlordWon);
-    const finishedRound = game;
+  }
+
+  async function presentResult(finishedRound, flight) {
+    if (flight) await flight;
+    if (game !== finishedRound) return;
+    showVictory(game.winner, game.winner === game.landlord);
     window.setTimeout(() => {
       if (game !== finishedRound) return;
       stopVictory();
@@ -1564,7 +1602,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { workerSource, decide, shuffleForDeal, wouldStrandWild, nextPlayer, createDeck, shuffle, sortHand, evaluatePlay, beats, autoWildRank, generateCandidates };
+    module.exports = { workerSource, roundMemory, inferHands, BOMB_RULES, decide, shuffleForDeal, wouldStrandWild, nextPlayer, createDeck, shuffle, sortHand, evaluatePlay, beats, autoWildRank, generateCandidates };
   }
   if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
     self.onmessage = ({ data }) => {

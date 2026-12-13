@@ -272,7 +272,10 @@
       groups.get(rank).push(card);
     }
     const ranks = [...groups.keys()].sort((a, b) => a - b);
-    const add = cards => {
+    const add = (cards, withWings = false) => {
+      // Natural cores already ran before the 13 wild assignments. Keep
+      // wing variants: the wild can change which natural kickers are chosen.
+      if (wildRank && !withWings && !cards.some(c => c.wild)) return;
       const combo = evaluatePlay(cards, wildRank, handSize);
       if (combo) candidates.push({ cards: [...cards], wildRank: combo.wildRank, combo });
     };
@@ -282,7 +285,7 @@
       effectiveRank(a, wildRank) - effectiveRank(b, wildRank);
     const addSingleWings = (core, coreRanks, count) => {
       if (count === 1 && kicker) {
-        add([...core, kicker]);
+        add([...core, kicker], true);
         return;
       }
       const spare = hand.filter(card => !coreRanks.includes(effectiveRank(card, wildRank))).sort(byRank);
@@ -292,22 +295,22 @@
         for (const card of spare) {
           if (ranksSeen.has(card.rank)) continue;
           ranksSeen.add(card.rank);
-          add([...core, card]);
+          add([...core, card], true);
         }
         return;
       }
-      add([...core, ...spare.slice(0, count)]);
+      add([...core, ...spare.slice(0, count)], true);
       if (varyWings) {
         const groupSize = card => groups.get(effectiveRank(card, wildRank)).length;
         spare.sort((a, b) => groupSize(a) - groupSize(b) || byRank(a, b));
-        add([...core, ...spare.slice(0, count)]);
+        add([...core, ...spare.slice(0, count)], true);
       }
     };
 
     for (const rank of ranks) {
       const group = groups.get(rank);
-      add(group.slice(0, 1));
-      if (group.length >= 2) add(group.slice(0, 2));
+      if (!wildRank) add(group.slice(0, 1));
+      if (group.length >= 2 && (!wildRank || rank === wildRank)) add(group.slice(0, 2));
       if (group.length >= 3) {
         const triple = group.slice(0, 3);
         add(triple);
@@ -321,7 +324,7 @@
       }
     }
 
-    if (groups.has(16) && groups.has(17)) add([groups.get(16)[0], groups.get(17)[0]]);
+    if (!wildRank && groups.has(16) && groups.has(17)) add([groups.get(16)[0], groups.get(17)[0]]);
     const chainRanks = ranks.filter(rank => rank <= 14);
     for (let start = 0; start < chainRanks.length; start++) {
       for (let end = start + 4; end < chainRanks.length; end++) {

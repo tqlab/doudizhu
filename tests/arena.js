@@ -1,11 +1,22 @@
-// node tests/arena.js [deals] [ms per decision] [first seed] [compare|self]
+// node tests/arena.js [deals] [ms per decision] [first seed] [compare|self|paired|search]
 const assert = require('node:assert/strict');
 const engine = require('../game');
 const { publicView } = require('./positions');
 const [deals = 1000, budget = 0, start = 1, mode = 'compare'] = process.argv.slice(2);
-const baseline = mode === 'self' ? engine : require('./baseline');
+const baseline = ['self','search'].includes(mode) ? engine : mode === 'paired' ? require('./control') : require('./baseline');
 const variants = mode === 'self' ? { current: engine } : { old: baseline, current: engine };
+// With TICKS=1 a budget unit is a deadline check, not a millisecond.
+// Both policies see the same limit regardless of CPU load or JIT warmup.
+const clock = globalThis.performance;
+const ticks = process.env.TICKS === '1';
+if (ticks) {
+  let tick = 0;
+  globalThis.performance = { now: () => tick++ };
+}
 const stats = Object.fromEntries(Object.keys(variants).map(k => [k, {
+  naturalCounters: 0, wastedWild: 0,
+  finishes: 0, missedFinishes: 0, lostFinishes: 0,
+  feedChances: 0, missedFeeds: 0, lostFeeds: 0, freeLeads: 0, missedLeads: 0, lostLeads: 0,
   wins: 0, turns: 0, farmerMoves: 0, farmerMs: 0, missedStops: 0, stops: 0, feeds: 0, steals: 0, partnerTurns: 0, overtakes: 0, afterPass: 0, overBomb: 0, nearFinish: 0
 }]));
 function random(seed) {
@@ -17,7 +28,7 @@ function random(seed) {
 function finishes(hand, previous) {
   return engine.beats(engine.evaluatePlay(hand, engine.autoWildRank(hand, previous)), previous);
 }
-function play(deck, landlord, farmers, data, seed) {
+function play(deck, landlord, farmers, data, seed, variant, trace) {
   const bottom = deck.slice(51);
   const players = [0,1,2].map(i => {
     const hand = deck.slice(i*17, i*17+17);
@@ -26,6 +37,7 @@ function play(deck, landlord, farmers, data, seed) {
   });
   const state = { players, landlord, bottom, playedIds: new Set(), history: [], lead: null };
   let seat = landlord;
+  let missedFinish = false, missedFeed = false, missedLead = false;
   for (let turn = 0; turn < 165; turn++) {
     const { hand } = players[seat];
     const { lead } = state;
@@ -33,9 +45,14 @@ function play(deck, landlord, farmers, data, seed) {
     const farmer = seat !== landlord;
     Math.random = random(Math.imul(seed, 2654435761) + turn);
     const view = publicView(state, seat);
-    const before = performance.now();
-    const move = (farmer ? farmers : baseline).decide(view, seat, +budget);
-    const elapsed = performance.now() - before;
+    const before = clock.now();
+    const limit = mode === 'search' && farmer && variant === 'old' ? 0 : +budget;
+    const move = (farmer ? farmers : baseline).decide(view, seat, limit);
+    const elapsed = clock.now() - before;
+    if (process.env.DIFF) trace.push({
+      seat, hand: hand.map(c => c.rank), sizes: players.map(p => p.hand.length),
+      lead: lead?.combo, move: move ? [move.combo.type, move.combo.main, move.cards.map(c => c.rank)] : null
+    });
     data.turns++;
     if (farmer) {
       data.farmerMoves++;
@@ -43,6 +60,15 @@ function play(deck, landlord, farmers, data, seed) {
     }
     const previous = lead?.player === next ? null : lead?.combo;
     const out = move?.cards.length === hand.length;
+    if (farmer && lead?.player === landlord && lead.combo.type === 'bomb' &&
+        hand.length >= 8 && players[landlord].hand.length > 5 && hand.some(c => c.wild)) {
+      const natural = engine.generateCandidates(hand).filter(m =>
+        m.combo.type === 'bomb' && !m.wildRank && engine.beats(m.combo, lead.combo));
+      if (natural.length) data.naturalCounters++;
+      if (move?.wildRank && natural.length) {
+        data.wastedWild++;
+      }
+    }
     if (farmer && next === landlord && lead && finishes(players[next].hand, previous)) {
       const safe = m => m.cards.length === hand.length || !finishes(players[next].hand, m.combo);
       if (engine.generateCandidates(hand, {forHint:true}).some(m => engine.beats(m.combo, lead.combo) && safe(m))) {
@@ -51,6 +77,42 @@ function play(deck, landlord, farmers, data, seed) {
           data.missedStops++;
           if (process.env.TRACE && farmers === engine) console.error(seed, players.map(p => p.hand.map(c => c.rank)), seat, lead, move?.combo);
         }
+      }
+    }
+    if (farmer && !out && hand.length <= 8 && (!lead || lead.player === landlord)) {
+      const replies = engine.generateCandidates(players[landlord].hand);
+      const closes = m => m && finishes(hand.filter(c => !m.cards.includes(c)), null) &&
+        !replies.some(r => engine.beats(r.combo, m.combo));
+      if (closes(move)) data.finishes++;
+      else {
+        const better = engine.generateCandidates(hand, {forHint:true})
+          .find(m => engine.beats(m.combo, lead?.combo) && closes(m));
+        if (better) {
+          data.finishes++;
+          data.missedFinishes++;
+          missedFinish = true;
+          if (process.env.CLOSE) console.error(seed, hand.map(c=>c.rank).join(','), players[landlord].hand.length, lead?.combo.main, move?.combo.type, move?.combo.main, better.combo.type, better.combo.main);
+        }
+      }
+    }
+    if (farmer && !out && next !== landlord && lead?.player !== next && players[next].hand.length <= 5) {
+      const partner = players[next].hand;
+      const fed = finishes(partner, move?.combo ?? previous);
+      if (fed) data.feedChances++;
+      else if ((lead && finishes(partner, previous)) || engine.generateCandidates(hand, {forHint:true})
+          .some(m => engine.beats(m.combo, previous) && finishes(partner, m.combo))) {
+        data.feedChances++;
+        data.missedFeeds++;
+        missedFeed = true;
+        if (process.env.FEEDS) console.error(seed, hand.map(c=>c.rank), partner.map(c=>c.rank), players[landlord].hand.length, lead?.combo.main, move?.combo.type, move?.combo.main);
+      }
+    }
+    if (farmer && !out && !lead && next === landlord && players[next].hand.length <= 6) {
+      data.freeLeads++;
+      if (finishes(players[next].hand, move.combo) && engine.generateCandidates(hand, {forHint:true})
+          .some(m => !finishes(players[next].hand, m.combo))) {
+        data.missedLeads++;
+        missedLead = true;
       }
     }
     if (farmer && !out && move && next !== landlord && !lead && finishes(players[next].hand, move.combo)) data.feeds++;
@@ -80,6 +142,9 @@ function play(deck, landlord, farmers, data, seed) {
       state.history.push({seat, combo, played:cards.map(c => c.rank)});
       state.lead = {player:seat, combo};
       if (out) {
+        if (!farmer && missedFinish) data.lostFinishes++;
+        if (!farmer && missedFeed) data.lostFeeds++;
+        if (!farmer && missedLead) data.lostLeads++;
         data.wins += Number(farmer);
         return farmer;
       }
@@ -97,10 +162,17 @@ for (let seed = +start; seed < +start + +deals; seed++) {
   Math.random = random(Math.imul(seed, 2246822519));
   const deck = engine.shuffleForDeal();
   assert.equal(new Set(deck.map(c => c.id)).size, 55);
-  const results = Object.entries(variants).map(([key, ai]) => play(deck, seed % 3, ai, stats[key], seed));
+  const traces = { old: [], current: [] };
+  const results = Object.entries(variants).map(([key, ai]) => play(deck, seed % 3, ai, stats[key], seed, key, traces[key]));
   if (results.length === 2) {
     if (!results[0] && results[1]) gained++;
-    if (results[0] && !results[1]) lost++;
+    if (results[0] && !results[1]) {
+      lost++;
+      if (process.env.DIFF) {
+        const turn = traces.old.findIndex((t,i) => JSON.stringify(t.move) !== JSON.stringify(traces.current[i]?.move));
+        console.error(JSON.stringify({seed, turn, old: traces.old[turn], current: traces.current[turn]?.move}));
+      }
+    }
   }
 }
-console.log(JSON.stringify({deals:+deals, budget:+budget, start:+start, mode, gained, lost, stats}, null, 2));
+console.log(JSON.stringify({deals:+deals, budget:+budget, start:+start, mode, ticks, gained, lost, stats}, null, 2));

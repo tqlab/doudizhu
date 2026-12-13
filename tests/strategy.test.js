@@ -97,3 +97,101 @@ test('same public cards require the same cover until a bottom card resolves the 
     assert.equal(decide(revealed, 1, 65)?.combo.main, landlord === 4 ? undefined : 13);
   }
 });
+
+for (const [name, hand, first, rank, landlord = [14,8,7]] of [
+  ['play the big joker before the vulnerable queen', [17,12], 'single', 17],
+  ['use the two to keep the lead before the five', [15,5], 'single', 15],
+  ['use wild pair first when landlord holds only singles', [0,9,8], 'pair', 8],
+  ['preserve a natural pair for the last play', [17,8,8], 'single', 17, [14,14,7]]
+]) test(name, () => {
+  const state = publicView(position([landlord,[6,7,4],hand], null), 2);
+  const move = decide(state, 2, 0);
+  assert.equal(move.combo.type, first);
+  assert.equal(move.combo.main, rank);
+});
+
+test('guaranteed partner exit takes priority over a personal two-play finish', () => {
+  const state = publicView(position([[14,8,7],[6],[17,5]], null), 2);
+  for (const budget of [0, 65, 2400]) assert.equal(decide(state, 2, budget).combo.main, 5);
+});
+
+test('four aces beat four queens and preserve the wild for a second bomb', () => {
+  const { generateCandidates } = require('../game');
+  for (const partner of [[3], [3,4], [3,4,6]]) {
+    const state = publicView(position([[15,15,15,15,3,4,5,6,7],
+      [0,14,14,14,14,8,8,8],partner], [12,12,12,12], 0, 4), 1);
+    for (const budget of [0,65,2400]) {
+      const move = decide(state, 1, budget);
+      assert.equal(move?.combo.type, 'bomb');
+      assert.ok(move.cards.every(c => c.rank === 14));
+      const rest = state.players[1].hand.filter(c => !move.cards.includes(c));
+      assert.ok(generateCandidates(rest).some(m => m.combo.type === 'bomb' && m.wildRank === 8));
+    }
+  }
+});
+
+test('five aces are still legal when four cannot beat the landlord', () => {
+  for (const last of [[15,15,15,15],[16,17]]) {
+    const state = publicView(position([[3,4,5,6,7,8,9,10],[0,14,14,14,14,8,8,8],
+      [3,4,6]], last, 0, 4), 1);
+    assert.equal(decide(state, 1, 65)?.combo.type, 'doubleBomb');
+  }
+});
+
+test('play all five aces to go out immediately', () => {
+  const state = publicView(position([[3,4,5,6,7,8,9,10],[0,14,14,14,14],[3,4,6]],
+    [12,12,12,12], 0, 4), 1);
+  assert.equal(decide(state, 1, 65)?.combo.type, 'doubleBomb');
+});
+
+test('keep five aces available to prevent a four-twos counter finish', () => {
+  const state = publicView(position([[15,15,15,15],[0,14,14,14,14,8,8,8],[3,4,6]],
+    [12,12,12,12], 0, 4), 1);
+  assert.equal(decide(state, 1, 65)?.combo.type, 'doubleBomb');
+});
+
+test('all 78 ordered rank matchups preserve the wild on a winning natural four', () => {
+  for (let lead = 3; lead < 15; lead++) {
+    for (let reply = lead + 1; reply <= 15; reply++) {
+      const rest = Array.from({length: 13}, (_, i) => i + 3).filter(r => r !== lead && r !== reply);
+      const triple = rest.pop();
+      const hand = [0, ...Array(4).fill(reply), ...Array(3).fill(triple)];
+      const state = publicView(position([rest.slice(0, 9),hand,[rest[9]]],
+        Array(4).fill(lead), 0, 4), 1);
+      const move = decide(state, 1, 0);
+      assert.equal(move?.combo.type, 'bomb');
+      assert.equal(move.combo.main, reply);
+      assert.equal(move.wildRank, null);
+    }
+  }
+});
+
+test('three aces played by partner reveal the fourth when no other natural bomb is possible', () => {
+  const { createDeck } = require('../game');
+  const state = publicView(position([[5],[15,11,9],[14]], [10], 2, 0), 1);
+  state.bottom = [6,7,8,9].map(rank => createDeck().find(c => c.rank === rank && state.playedIds.has(c.id)));
+  // No history: either seat could hold the ace, so a cover is needed.
+  assert.equal(decide(state, 1, 0).combo.main, 15);
+  // Reconstruct 21, 17, 17 initial cards. Giving the ace to the landlord
+  // would leave the partner without any of the guaranteed natural fours.
+  const played = [
+    [3,3,3,3,6,7,8,9,10,11,12,13,15,6,7,8,9,16,17,0],
+    [4,4,4,4,5,6,7,8,10,12,13,10,11,12],
+    [14,14,14,5,6,7,8,9,11,12,13,15,5,13,15,10]
+  ];
+  state.history = played.flatMap((cards, seat) => cards.map(rank => ({seat, played:[rank]})));
+  const printed = createDeck().filter(c => state.playedIds.has(c.id)).map(c => c.rank);
+  assert.deepEqual(played.flat().sort(), printed.sort());
+  for (const ms of [0, 65, 2400]) assert.equal(decide(state, 1, ms), null);
+});
+
+test('do not upgrade a lower four when a different natural four beats the landlord', () => {
+  const state = publicView(position([[3,5,7,8,9,10,11,12,13], [0,4,4,4,4,14,14,14,14],
+    [3,5]], [6,6,6,6], 0, 4), 1);
+  for (const ms of [0, 65, 2400]) {
+    const move = decide(state, 1, ms);
+    assert.equal(move?.combo.type, 'bomb');
+    assert.equal(move.combo.main, 14);
+    assert.equal(move.wildRank, null);
+  }
+});

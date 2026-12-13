@@ -400,7 +400,7 @@
   }
 
   const SCORE_KEY = 'wild-doudizhu-score';
-  const INITIAL_SCORE = 1000;
+  const INITIAL_SCORE = 0;
   const BASE_STAKE = 10;
   const TURN_SECONDS = { playing: 120 };
   const PHASE_LABELS = {
@@ -461,7 +461,7 @@
   }
 
   function resetScores() {
-    saveScores(scores.map(() => 0));
+    saveScores(scores.map(() => INITIAL_SCORE));
     if (game.winner !== null) {
       updateText(elements['result-total'], formatPoints.format(scores[0]));
       renderRoundScores(game.deltas);
@@ -679,7 +679,7 @@
     if (turnClock?.game === game && turnClock.phase === game.phase && turnClock.player === game.current) return;
     window.clearTimeout(clockTimer);
     // Keep the full decision time available after the previous action settles.
-    const wait = game.phase === 'playing' ? Math.max(0, game.actionReadyAt - performance.now()) : 0;
+    const wait = game.phase === 'playing' ? Math.max(0, game.aiReadyAt - performance.now()) : 0;
     turnClock = seconds ? { game, phase: game.phase, player: game.current, deadline: Date.now() + wait + seconds * 1000 } : null;
     if (turnClock) tickTurnClock(turnClock);
   }
@@ -762,7 +762,6 @@
     elements['show-result'].classList.toggle('hidden', !game.reviewing);
     elements['round-label'].classList.toggle('hidden', game.reviewing);
     updatePlayButtons();
-    elements['hint-button'].disabled = !humanTurn;
     updateDefaultStatus();
     syncTurnClock();
   }
@@ -853,7 +852,7 @@
       landlord: null,
       lead: null,
       ...roundMemory(),
-      actionReadyAt: 0,
+      aiReadyAt: 0,
       lastPlays: [null, null, null],
       robMultiplier: 1,
       bombMultiplier: 1,
@@ -1042,7 +1041,8 @@
   }
 
   function updatePlayButtons() {
-    const ready = game.phase === 'playing' && game.current === 0 && performance.now() >= game.actionReadyAt;
+    const ready = game.phase === 'playing' && game.current === 0;
+    elements['hint-button'].disabled = !ready;
     elements['pass-button'].disabled = !ready || !game.lead || game.lead.player === 0;
     elements['play-button'].disabled = !ready || selected.size === 0;
   }
@@ -1055,7 +1055,7 @@
       game.lastPlays[next] = null;
     }
     game.current = next;
-    game.actionReadyAt = performance.now() + delayMs;
+    game.aiReadyAt = next === 0 ? 0 : performance.now() + delayMs;
   }
 
   function playCards(playerIndex, cards, wildRank = null) {
@@ -1132,7 +1132,7 @@
   }
 
   function startComputerSearch(index) {
-    const playReadyAt = Math.max(performance.now() + TURN_PAUSE_MS, game.actionReadyAt);
+    const playReadyAt = Math.max(performance.now() + TURN_PAUSE_MS, game.aiReadyAt);
     const hand = game.players[index].hand;
     const bidding = game.phase === 'bidding' || game.phase === 'robbing';
     const position = bidding ? { hand, phase: game.phase, multiplier: game.robMultiplier } : {
@@ -1316,14 +1316,7 @@
 
   function scheduleAI() {
     window.clearTimeout(aiTimer);
-    if (!game || game.phase === 'over') return;
-    if (game.current === 0) {
-      // Allow selection and hints while the previous play is visible.
-      const remaining = game.actionReadyAt - performance.now();
-      if (remaining > 0) aiTimer = window.setTimeout(scheduleAI, Math.ceil(remaining));
-      else updatePlayButtons();
-      return;
-    }
+    if (!game || game.phase === 'over' || game.current === 0) return;
     if (game.phase === 'playing') {
       startComputerSearch(game.current);
       return;
@@ -1357,7 +1350,7 @@
   }
 
   function submitHumanPlay() {
-    if (!game || game.phase !== 'playing' || game.current !== 0 || performance.now() < game.actionReadyAt) return;
+    if (!game || game.phase !== 'playing' || game.current !== 0) return;
     const hand = game.players[0].hand;
     const cards = hand.filter(card => selected.has(card.id));
     if (!cards.length) return;
